@@ -49,12 +49,6 @@ async function init() {
   uiLayer.style.pointerEvents = 'none';
   container.appendChild(uiLayer);
 
-  const homeLink = document.createElement('a');
-  homeLink.className = 'app-home-link';
-  homeLink.href = 'https://tumesh007.github.io/';
-  homeLink.textContent = 'Home';
-  homeLink.setAttribute('aria-label', "Visit Tumesh's home page");
-  
   const store = new LocalStorageSettingsStore();
   let settings = await store.load();
   
@@ -75,7 +69,6 @@ async function init() {
   
   function renderUI(html: string) {
     uiLayer.innerHTML = html;
-    uiLayer.appendChild(homeLink);
   }
   
   function zoneLabel(zoneId: string): string {
@@ -187,6 +180,7 @@ async function init() {
           <label style="display:block; padding:8px 0;"><input type="checkbox" id="chk-sound" ${settings.sound?'checked':''}> Sound effects</label>
           <label style="display:block; padding:8px 0;"><input type="checkbox" id="chk-haptics" ${settings.haptics?'checked':''}> Vibration</label>
           <button id="btn-save" style="width:100%; padding:16px; font-size:20px; margin-top:24px; border-radius:10px; border:none; background:#28a745; color:white;">Save &amp; Exit</button>
+          <a href="https://tumesh007.github.io/" style="display:block; width:100%; box-sizing:border-box; padding:14px; margin:8px 0 24px; border:1px solid #ccc; border-radius:10px; color:#333; text-align:center; text-decoration:none;">Home</a>
         </div>
       </div>
     `);
