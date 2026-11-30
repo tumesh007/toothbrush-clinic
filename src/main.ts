@@ -48,6 +48,12 @@ async function init() {
   uiLayer.style.zIndex = '10';
   uiLayer.style.pointerEvents = 'none';
   container.appendChild(uiLayer);
+
+  const homeLink = document.createElement('a');
+  homeLink.className = 'app-home-link';
+  homeLink.href = 'https://tumesh007.github.io/';
+  homeLink.textContent = 'Home';
+  homeLink.setAttribute('aria-label', "Visit Tumesh's home page");
   
   const store = new LocalStorageSettingsStore();
   let settings = await store.load();
@@ -69,6 +75,7 @@ async function init() {
   
   function renderUI(html: string) {
     uiLayer.innerHTML = html;
+    uiLayer.appendChild(homeLink);
   }
   
   function zoneLabel(zoneId: string): string {
