@@ -79,10 +79,10 @@ Visual screenshots are captured during E2E Playwright tests and stored in `scree
 
 ## Download
 
-| Build | File | Size |
-|-------|------|------|
-| Release (signed) | [`toothbrush-clinic-release-v2.apk`](./toothbrush-clinic-release-v2.apk) | ~3.3 MB |
-| Debug | [`toothbrush-clinic-debug.apk`](./toothbrush-clinic-debug.apk) | ~4.2 MB |
+| Build | File |
+|-------|------|
+| Release (signed) | [`toothbrush-clinic-release-v2.apk`](./toothbrush-clinic-release-v2.apk) |
+| Debug | [`toothbrush-clinic-debug.apk`](./toothbrush-clinic-debug.apk) |
 
 Install the release APK directly on Android (enable **Install unknown apps** in Settings for your file manager or browser).
 
@@ -499,8 +499,8 @@ toothbrush-clinic/
 - Total: 96 tests, 4 suites, 100% pass
 
 **Build**
-- Debug APK: `toothbrush-clinic-debug.apk` (4.2 MB)
-- Release APK: `toothbrush-clinic-release-v2.apk` (3.3 MB, signed)
+- Debug APK: `toothbrush-clinic-debug.apk`
+- Release APK: `toothbrush-clinic-release-v2.apk` (signed)
 - Toolchain: Java 21, Android SDK 36, Gradle 8.14
 
 ### V1 — `master`
