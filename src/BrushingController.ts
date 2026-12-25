@@ -20,7 +20,7 @@ export class BrushingController {
   ) {}
 
   async start(protocol: Protocol): Promise<CommandResult> {
-    const res = this.sm.start(protocol);
+    const res = this.sm.start(protocol, this.settings.getReadyDelaySeconds);
     if (!res.ok) return res;
     
     this.currentProtocol = protocol;
@@ -113,12 +113,24 @@ export class BrushingController {
   private processEvents(events: Event[]) {
     for (const ev of events) {
       switch (ev.type) {
-        case 'ZoneStarted':
+        case 'ZoneStarted': {
+          const slot = this.currentProtocol?.slots[ev.index];
+          const isBreak = slot?.type === 'break';
+          if (this.settings.voice) {
+            if (isBreak) {
+              this.voice.speak("Rinse break. Spit and rinse your mouth.");
+            } else {
+              // Speak every zone, including the first one, so the user knows which side to start on.
+              this.voice.speak(this.zoneInstruction(ev.zoneId));
+            }
+          }
+          this.mouthView.highlightZone(ev.zoneId);
+          this.mouthView.focusZone(ev.zoneId);
+          break;
+        }
         case 'FinalZoneStarted':
-          if (ev.type === 'FinalZoneStarted' && this.settings.voice) {
+          if (this.settings.voice) {
             this.voice.speak("Almost finished. " + this.zoneInstruction(ev.zoneId));
-          } else if (ev.type === 'ZoneStarted' && this.settings.voice && ev.index > 0) {
-            this.voice.speak(this.zoneInstruction(ev.zoneId));
           }
           this.mouthView.highlightZone(ev.zoneId);
           this.mouthView.focusZone(ev.zoneId);

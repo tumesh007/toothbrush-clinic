@@ -147,6 +147,13 @@ export class MouthView implements MouthViewPort {
   private blinkState    = false;
   private lastBlinkTime = 0;
 
+  // Current session phase, used to drive the animated toothbrush
+  private currentState  = 'IDLE';
+  private currentZoneIndex = -1;
+
+  // Animated toothbrush (procedural; can be swapped for a real GLB later)
+  private toothbrush: THREE.Group | null = null;
+
   // Camera state
   private cameraMode:     'auto' | 'manual' = 'auto';
   private reducedMotion:  boolean = false;
@@ -197,6 +204,7 @@ export class MouthView implements MouthViewPort {
 
     this.buildLighting();
     this.buildResetButton();
+    this.buildToothbrush();
     this.loadModel();
     this.attachInputHandlers(canvas);
 
@@ -211,13 +219,19 @@ export class MouthView implements MouthViewPort {
   updateState(data: any, protocol: any): void {
     if (!protocol?.slots) return;
 
+    this.currentState = data.state;
+    this.currentZoneIndex = data.currentZoneIndex ?? -1;
+
     this.completedMeshNames.clear();
     this.activeMeshNames.clear();
     this.upcomingMeshNames.clear();
 
-    const idx = data.currentZoneIndex;
+    const idx = this.currentZoneIndex;
 
     protocol.slots.forEach((slot: any, i: number) => {
+      // Rinse breaks have no teeth to highlight — the user spits and rinses instead.
+      if (slot.type === 'break') return;
+
       const names = (ZONE_IDS_TO_PAIRS[slot.id] || [])
         .map((p: string) => MOUTH_MANIFEST[p])
         .filter(Boolean);
@@ -337,6 +351,42 @@ export class MouthView implements MouthViewPort {
     this.resetBtn = btn;
   }
 
+  // ---------------------------------------------------------------------------
+  // Internal: animated toothbrush
+  //
+  // A small procedural toothbrush that scrubs in a gentle circular motion over
+  // the currently active teeth. Can be replaced with a real GLB model later.
+  // ---------------------------------------------------------------------------
+  private buildToothbrush(): void {
+    const group = new THREE.Group();
+
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.07, 1.4, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.2 })
+    );
+    handle.position.y = -0.85;
+    handle.rotation.x = Math.PI / 6;
+    group.add(handle);
+
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.42, 0.11),
+      new THREE.MeshStandardMaterial({ color: 0xffffff })
+    );
+    head.position.y = 0.03;
+    group.add(head);
+
+    const bristleMat = new THREE.MeshStandardMaterial({ color: 0x00e676 });
+    for (let i = 0; i < 5; i++) {
+      const bristle = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.07, 0.09), bristleMat);
+      bristle.position.set(-0.05 + i * 0.025, 0.27, 0.06);
+      group.add(bristle);
+    }
+
+    group.visible = false;
+    this.scene.add(group);
+    this.toothbrush = group;
+  }
+
   private updateResetButtonVisibility(): void {
     if (!this.resetBtn) return;
     this.resetBtn.style.display = this.userHasAdjusted ? 'block' : 'none';
@@ -418,7 +468,53 @@ export class MouthView implements MouthViewPort {
       this.applyManualOffsets(basePos, baseLook);
     }
 
+    this.animateToothbrush(now);
+
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Animate the toothbrush in a gentle circular scrubbing motion over the active teeth. */
+  private animateToothbrush(now: number): void {
+    if (!this.toothbrush || this.reducedMotion) {
+      if (this.toothbrush) this.toothbrush.visible = false;
+      return;
+    }
+    // Only scrub while brushing a real zone (never during a rinse break).
+    const brushing = this.currentState === 'BRUSHING' && this.activeMeshNames.size > 0;
+    if (!brushing) {
+      this.toothbrush.visible = false;
+      return;
+    }
+
+    // World-space centre of the teeth currently being brushed
+    let center = new THREE.Vector3();
+    let count = 0;
+    this.activeMeshNames.forEach((name) => {
+      const mesh = this.meshes[name];
+      if (mesh) {
+        const worldPos = new THREE.Vector3();
+        mesh.getWorldPosition(worldPos);
+        center.add(worldPos);
+        count++;
+      }
+    });
+    if (count === 0) {
+      this.toothbrush.visible = false;
+      return;
+    }
+    center.divideScalar(count);
+
+    const t = now * 0.004;
+    const radius = 0.14;
+    const bob = Math.sin(now * 0.006) * 0.04;
+
+    this.toothbrush.visible = true;
+    this.toothbrush.position.copy(center);
+    this.toothbrush.position.x += Math.cos(t) * radius;
+    this.toothbrush.position.y += Math.sin(t * 1.3) * radius * 0.6 + bob;
+    this.toothbrush.position.z += 0.5; // slightly in front of the tooth surface
+    this.toothbrush.lookAt(center);
+    this.toothbrush.rotation.set(0, 0, Math.sin(t * 2) * 0.25);
   }
 
   /** Apply manual pan/zoom/rotation on top of a base camera position. */

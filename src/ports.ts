@@ -29,6 +29,8 @@ export interface Settings {
   haptics: boolean;
   cameraMode: 'auto' | 'manual';
   reducedAnimation: boolean;
+  /** Seconds to wait before the first brushing zone starts (apply toothpaste). 0 = start immediately. */
+  getReadyDelaySeconds: number;
 }
 
 export interface SettingsStore {
@@ -67,6 +69,7 @@ export class InMemorySettingsStore implements SettingsStore {
     haptics: true,
     cameraMode: 'auto',
     reducedAnimation: false,
+    getReadyDelaySeconds: 30,
   };
   async load() { return { ...this.settings }; }
   async save(settings: Settings) { this.settings = { ...settings }; }
