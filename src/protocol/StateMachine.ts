@@ -38,6 +38,7 @@ export class SessionStateMachine {
   private currentPhaseEndMs = 0; 
   private remainingMsAtPause = 0;
   private pausedState: SessionState | null = null;
+  private currentPhaseIsBreak = false;
   
   private cumulativeBrushingMs = 0;
   private halfwayFired = false;
@@ -46,7 +47,7 @@ export class SessionStateMachine {
 
   constructor(private clock: Clock) {}
 
-  start(protocol: Protocol): CommandResult {
+  start(protocol: Protocol, getReadySeconds: number = GET_READY_SECONDS): CommandResult {
     if (this.state !== 'IDLE' && this.state !== 'COMPLETED' && this.state !== 'CANCELLED') {
       return { ok: false, code: 'ILLEGAL_TRANSITION' };
     }
@@ -54,10 +55,11 @@ export class SessionStateMachine {
     this.currentZoneIndex = -1;
     this.cumulativeBrushingMs = 0;
     this.halfwayFired = false;
+    this.currentPhaseIsBreak = false;
     this.events = [{ type: 'SessionStarted' }];
     
     this.lastAcceptedTimestamp = this.clock.now();
-    this.enterPhase('COUNTDOWN', GET_READY_SECONDS * 1000, this.lastAcceptedTimestamp);
+    this.enterPhase('COUNTDOWN', getReadySeconds * 1000, this.lastAcceptedTimestamp);
     
     return { ok: true };
   }
@@ -124,7 +126,7 @@ export class SessionStateMachine {
       
       currentNow += msToAdvance;
       
-      if (this.state === 'BRUSHING') {
+      if (this.state === 'BRUSHING' && !this.currentPhaseIsBreak) {
         this.cumulativeBrushingMs += msToAdvance;
         this.checkHalfway();
       }
@@ -173,6 +175,7 @@ export class SessionStateMachine {
     const slots = this.protocol.slots;
     const zoneId = slots[this.currentZoneIndex].id;
     const isFinal = this.currentZoneIndex === slots.length - 1;
+    this.currentPhaseIsBreak = slots[this.currentZoneIndex].type === 'break';
     
     if (isFinal) {
       this.events.push({ type: 'FinalZoneStarted', zoneId });

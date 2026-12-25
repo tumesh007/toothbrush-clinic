@@ -177,11 +177,15 @@ describe('Protocol timing is camera-agnostic', () => {
   const clock = new FakeClock();
   const sm    = new SessionStateMachine(clock);
 
-  it('2-min 12-zone protocol with chewing has 16 slots', () => {
+  it('2-min 12-zone protocol with chewing has 16 brushing slots (+1 rinse break)', () => {
     const res = createAutoProtocol(120, 12, true);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.slots.length).toBe(16);
+    const brush = res.value.slots.filter((s) => s.type !== 'break');
+    const breaks = res.value.slots.filter((s) => s.type === 'break');
+    expect(brush.length).toBe(16);
+    expect(breaks.length).toBe(1);
+    expect(breaks[0].duration).toBe(10);
   });
 
   it('state machine advancing is unaffected by calling focusZone spy', () => {
@@ -208,24 +212,40 @@ describe('Protocol timing is camera-agnostic', () => {
 // ---------------------------------------------------------------------------
 // 6. Duration presets 2–6 minutes all allocate correctly
 // ---------------------------------------------------------------------------
+// One 10s rinse break after every full minute of brushing, as long as more
+// brushing time remains: 2 min → 1 break, …, 6 min → 5 breaks.
+function expectedBreaks(totalSeconds: number) {
+  return Math.floor((totalSeconds - 1) / 60);
+}
+
 describe('Duration presets 2–6 min (V2 unchanged)', () => {
   [2, 3, 4, 5, 6].forEach(mins => {
-    it(`${mins} min with chewing (16 slots) allocates correctly`, () => {
+    it(`${mins} min with chewing (16 slots) allocates correctly (+${expectedBreaks(mins * 60)} rinse break)`, () => {
       const res = createAutoProtocol(mins * 60, 12, true);
       expect(res.ok).toBe(true);
       if (!res.ok) return;
-      const total = res.value.slots.reduce((s, slot) => s + slot.duration, 0);
-      expect(total).toBe(mins * 60);
-      expect(res.value.slots.length).toBe(16);  // 12 + 4 chewing
+      const brush = res.value.slots.filter((s) => s.type !== 'break');
+      const breaks = res.value.slots.filter((s) => s.type === 'break');
+      const brushTotal = brush.reduce((s, slot) => s + slot.duration, 0);
+      expect(brushTotal).toBe(mins * 60);
+      expect(brush.length).toBe(16); // 12 + 4 chewing
+      expect(breaks.length).toBe(expectedBreaks(mins * 60));
+      expect(breaks.every((b) => b.duration === 10)).toBe(true);
+      expect(res.value.computedTotalDuration).toBe(mins * 60);
     });
 
-    it(`${mins} min without chewing (12 slots) allocates correctly`, () => {
+    it(`${mins} min without chewing (12 slots) allocates correctly (+${expectedBreaks(mins * 60)} rinse break)`, () => {
       const res = createAutoProtocol(mins * 60, 12, false);
       expect(res.ok).toBe(true);
       if (!res.ok) return;
-      const total = res.value.slots.reduce((s, slot) => s + slot.duration, 0);
-      expect(total).toBe(mins * 60);
-      expect(res.value.slots.length).toBe(12);
+      const brush = res.value.slots.filter((s) => s.type !== 'break');
+      const breaks = res.value.slots.filter((s) => s.type === 'break');
+      const brushTotal = brush.reduce((s, slot) => s + slot.duration, 0);
+      expect(brushTotal).toBe(mins * 60);
+      expect(brush.length).toBe(12);
+      expect(breaks.length).toBe(expectedBreaks(mins * 60));
+      expect(breaks.every((b) => b.duration === 10)).toBe(true);
+      expect(res.value.computedTotalDuration).toBe(mins * 60);
     });
   });
 });

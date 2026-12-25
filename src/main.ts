@@ -72,6 +72,7 @@ async function init() {
   }
   
   function zoneLabel(zoneId: string): string {
+    if (zoneId?.startsWith('break_')) return 'Rinse break';
     const labels: Record<string, string> = {
       'upper_right_outer':   'Upper right — outside',
       'upper_front_outer':   'Upper front — outside',
@@ -112,11 +113,12 @@ async function init() {
 
     const mins  = Math.floor(settings.duration / 60);
     const sects = sectionCount();
+    const breaks = Math.floor((settings.duration - 1) / 60);
 
     renderUI(`
       <div class="ui-screen" style="background:white; display:flex; flex-direction:column; align-items:center; justify-content:center; font-family:sans-serif; pointer-events:auto;">
         <h1 style="margin-bottom:4px;">&#129463; Toothbrush Clinic</h1>
-        <p style="color:#555; margin:4px 0 20px;">${mins} min &middot; ${sects} sections${settings.chewing ? ' &middot; chewing surfaces' : ''}</p>
+        <p style="color:#555; margin:4px 0 20px;">${mins} min &middot; ${sects} sections${settings.chewing ? ' &middot; chewing surfaces' : ''}${breaks > 0 ? ` &middot; 10s rinse break after each minute (${breaks})` : ''}</p>
         <button id="btn-start" style="padding:16px 40px; font-size:22px; margin:8px; border-radius:10px; border:none; background:#007bff; color:white; width:80%;">Start Brushing</button>
         <button id="btn-settings" style="padding:14px 40px; font-size:18px; margin:8px; border-radius:10px; border:1px solid #ccc; background:white; width:80%;">&#9881; Settings</button>
       </div>
@@ -159,6 +161,12 @@ async function init() {
               <input type="radio" name="duration" value="${m*60}" ${settings.duration===m*60?'checked':''} style="margin-right:10px;">
               ${m} minutes
             </label>`).join('')}
+          <p style="font-weight:bold; margin:16px 0 6px;">Get ready before start (apply toothpaste)</p>
+          ${[0, 10, 20, 30, 40, 50, 60].map((s: number) => `
+            <label style="display:flex; align-items:center; padding:10px; margin:4px 0; border:2px solid ${settings.getReadyDelaySeconds===s?'#007bff':'#ccc'}; border-radius:8px; cursor:pointer;">
+              <input type="radio" name="get-ready-delay" value="${s}" ${settings.getReadyDelaySeconds===s?'checked':''} style="margin-right:10px;">
+              ${s === 0 ? 'None — start immediately' : s + ' seconds'}
+            </label>`).join('')}
           <p style="font-weight:bold; margin:16px 0 6px;">Brushing sections</p>
           <label style="display:flex; align-items:center; padding:10px; margin:4px 0; border:2px solid ${settings.zoneMode===12?'#007bff':'#ccc'}; border-radius:8px; cursor:pointer;">
             <input type="radio" name="zones" value="12" ${settings.zoneMode===12?'checked':''} style="margin-right:10px;"> 12 sections
@@ -187,8 +195,10 @@ async function init() {
     document.getElementById('btn-save')!.onclick = async () => {
       const durationEl = document.querySelector('input[name="duration"]:checked') as HTMLInputElement;
       const zonesEl   = document.querySelector('input[name="zones"]:checked')    as HTMLInputElement;
+      const delayEl   = document.querySelector('input[name="get-ready-delay"]:checked') as HTMLInputElement;
       settings.duration  = durationEl ? parseInt(durationEl.value) : settings.duration;
       settings.zoneMode  = zonesEl    ? parseInt(zonesEl.value) as 8|12 : settings.zoneMode;
+      settings.getReadyDelaySeconds = delayEl ? parseInt(delayEl.value) : settings.getReadyDelaySeconds;
       const cameraEl = document.querySelector('input[name="camera-mode"]:checked') as HTMLInputElement;
       settings.cameraMode = cameraEl ? cameraEl.value as 'auto'|'manual' : settings.cameraMode;
       settings.reducedAnimation = (document.getElementById('chk-reduced-motion') as HTMLInputElement).checked;
@@ -232,9 +242,12 @@ async function init() {
       return;
     }
 
+    const isBreak = data.currentZone?.startsWith('break_');
     const currentLabel = data.state === 'COUNTDOWN'
       ? 'GET READY'
-      : (data.currentZone ? zoneLabel(data.currentZone) : '');
+      : isBreak
+        ? 'RINSE BREAK'
+        : (data.currentZone ? zoneLabel(data.currentZone) : '');
 
     const nextIdx = data.currentZoneIndex + 1;
     const nextLabel = nextIdx < protocol.slots.length
@@ -242,14 +255,23 @@ async function init() {
       : 'Done!';
 
     const isChewing = data.currentZone?.includes('chewing');
-    const headerColor = isChewing ? '#ff8f00' : '#007bff';
+    const headerColor = isBreak ? '#ff9800' : (isChewing ? '#ff8f00' : '#007bff');
+
+    const zoneInstruction = isBreak
+      ? 'Spit and rinse your mouth.'
+      : isChewing
+        ? 'Top/chewing surface of back teeth'
+        : 'Brush with gentle circular motions on each tooth.';
 
     renderUI(`
       <div class="ui-screen" style="display:flex; flex-direction:column; justify-content:space-between; gap:16px; font-family:sans-serif; color:#333; pointer-events:none;">
+        <div style="background:#e8f5e9; color:#2e7d32; padding:10px 16px; border-radius:10px; font-size:14px; font-weight:600; text-align:center; box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+          Tip: brush each tooth with gentle circular motions
+        </div>
         <div style="background:rgba(255,255,255,0.95); backdrop-filter:blur(8px); padding:12px 16px; border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:space-between; border-left:6px solid ${headerColor};">
           <div id="current-zone" data-state="${data.state}" data-zone="${data.currentZone ?? ''}" style="flex:1;">
             <div style="font-weight:bold; font-size:19px; color:#1a202c;">${currentLabel}</div>
-            ${isChewing ? '<div style="font-size:12px; color:#718096; margin-top:2px;">Top/chewing surface of back teeth</div>' : '<div style="font-size:12px; color:#718096; margin-top:2px;">Brush with gentle circular motion</div>'}
+            <div style="font-size:12px; color:#718096; margin-top:2px;">${zoneInstruction}</div>
           </div>
           <div style="display:flex; align-items:baseline; background:#edf2f7; padding:6px 14px; border-radius:10px; margin-left:12px;">
             <span id="remaining-seconds" style="font-size:36px; font-weight:800; font-family:monospace; color:#2d3748; line-height:1;">${data.remainingSeconds}</span>

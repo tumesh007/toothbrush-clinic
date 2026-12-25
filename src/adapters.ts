@@ -13,6 +13,7 @@ export class LocalStorageSettingsStore implements SettingsStore {
     haptics: true,
     cameraMode: 'auto',
     reducedAnimation: false,
+    getReadyDelaySeconds: 30,
   };
 
   async load(): Promise<Settings> {

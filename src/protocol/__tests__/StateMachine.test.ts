@@ -49,6 +49,55 @@ describe('SessionStateMachine', () => {
     expect(sm.getSessionData().remainingSeconds).toBe(10);
   });
 
+  it('uses a custom get-ready delay instead of the default 3s', () => {
+    sm.start(protocol, 30);
+    sm.getEvents(); // clear SessionStarted
+    expect(sm.getSessionData().remainingSeconds).toBe(30);
+    expect(sm.getSessionData().state).toBe('COUNTDOWN');
+    clock.advance(30000);
+    sm.tick(clock.now());
+    expect(sm.getEvents()).toEqual([{ type: 'ZoneStarted', zoneId: 'z1', index: 0 }]);
+  });
+
+  it('does not count rinse-break time toward elapsed brushing time', () => {
+    const breakProtocol: Protocol = {
+      ...protocol,
+      slots: [
+        { id: 'z1', duration: 10, type: 'brush' },
+        { id: 'break_0', duration: 10, type: 'break' },
+        { id: 'z2', duration: 10, type: 'brush' },
+        { id: 'z3', duration: 10, type: 'brush' },
+      ],
+      requestedBrushingDuration: 30,
+      computedTotalDuration: 30,
+    };
+    sm.start(breakProtocol);
+    sm.getEvents();
+
+    clock.advance(3000);
+    sm.tick(clock.now());
+    sm.getEvents(); // ZoneStarted z1
+
+    clock.advance(10000);
+    sm.tick(clock.now());
+    sm.getEvents(); // ZoneEnded z1 + TransitionStarted
+
+    clock.advance(1100);
+    sm.tick(clock.now()); // 1s transition + break_0 begins
+    const breakStarted = sm.getEvents().find(
+      (e) => e.type === 'ZoneStarted' && (e as { zoneId?: string }).zoneId === 'break_0'
+    );
+    expect(breakStarted).toBeDefined();
+
+    clock.advance(10000);
+    sm.tick(clock.now()); // break_0 ends
+    sm.getEvents();
+
+    // Only z1's 10s of brushing counts toward elapsed time
+    expect(sm.getSessionData().elapsedSeconds).toBe(10);
+    expect(sm.getSessionData().totalSeconds).toBe(30);
+  });
+
   it('emits exact event sequence over time including late ticks', () => {
     sm.start(protocol);
     sm.getEvents();

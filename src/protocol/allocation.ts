@@ -5,6 +5,7 @@ export const MAX_ZONE_SECONDS = 120;
 export const MAX_TOTAL_SECONDS = 900;
 export const GET_READY_SECONDS = 3;
 export const TRANSITION_SECONDS = 1;
+export const BREAK_SECONDS = 10;
 
 export type ErrorCode = 
   | 'DURATION_NON_POSITIVE' 
@@ -21,6 +22,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; code: ErrorCode };
 export interface Slot {
   id: string;
   duration: number;
+  type?: 'brush' | 'break';
 }
 
 export interface Protocol {
@@ -69,10 +71,34 @@ export function createAutoProtocol(
   const allocation = allocateDuration(totalSeconds, activeZones.length);
   if (!allocation.ok) return allocation;
   
-  const slots: Slot[] = activeZones.map((zone, i) => ({
+  // Brushing zones first, then a 10-second rinse break is inserted after every
+  // full minute of brushing as long as more brushing time remains.
+  const brushSlots: Slot[] = activeZones.map((zone, i) => ({
     id: zone.id,
-    duration: allocation.value[i]
+    duration: allocation.value[i],
+    type: 'brush' as const,
   }));
+  
+  const breakCount = Math.floor((totalSeconds - 1) / 60);
+  const slots: Slot[] = [];
+  let cumulative = 0;
+  let nextBreakAt = 60;
+  let breaksInserted = 0;
+  
+  for (let i = 0; i < brushSlots.length; i++) {
+    const slot = brushSlots[i];
+    slots.push(slot);
+    cumulative += slot.duration;
+    
+    while (breaksInserted < breakCount && nextBreakAt <= cumulative) {
+      // Only insert a break if there is still brushing time left after it.
+      if (cumulative < totalSeconds) {
+        slots.push({ id: `break_${breaksInserted}`, duration: BREAK_SECONDS, type: 'break' });
+        breaksInserted++;
+      }
+      nextBreakAt += 60;
+    }
+  }
   
   return validateProtocol({
     id: `auto_${totalSeconds}_${zoneMode}_${chewingEnabled}`,
@@ -86,8 +112,8 @@ export function createAutoProtocol(
 }
 
 export function validateProtocol(protocol: Protocol): Result<Protocol> {
-  // Validate total computed
-  let computedTotal = 0;
+  // Validate total computed (rinse breaks are extra session time, not brushing time)
+  let brushingTotal = 0;
   const seenIds = new Set<string>();
   
   for (const slot of protocol.slots) {
@@ -97,18 +123,18 @@ export function validateProtocol(protocol: Protocol): Result<Protocol> {
     if (seenIds.has(slot.id)) return { ok: false, code: 'DUPLICATE_ZONE' };
     seenIds.add(slot.id);
     
-    computedTotal += slot.duration;
+    if (slot.type !== 'break') brushingTotal += slot.duration;
   }
   
-  if (protocol.requestedBrushingDuration !== null && computedTotal !== protocol.requestedBrushingDuration) {
+  if (protocol.requestedBrushingDuration !== null && brushingTotal !== protocol.requestedBrushingDuration) {
     return { ok: false, code: 'IMPOSSIBLE_ALLOCATION' };
   }
   
-  if (computedTotal > MAX_TOTAL_SECONDS) {
+  if (brushingTotal > MAX_TOTAL_SECONDS) {
     return { ok: false, code: 'TOTAL_TOO_LARGE' };
   }
   
-  // Validate zone IDs against mode
+  // Validate zone IDs against mode (rinse break slots are exempt)
   const validPrimaryZones = protocol.zoneMode === 8 ? ZONES_8 : ZONES_12;
   const validIds = new Set([...validPrimaryZones.map(z => z.id)]);
   if (protocol.chewingSurfacePass) {
@@ -116,6 +142,7 @@ export function validateProtocol(protocol: Protocol): Result<Protocol> {
   }
   
   for (const slot of protocol.slots) {
+    if (slot.id.startsWith('break_')) continue;
     if (!validIds.has(slot.id)) return { ok: false, code: 'UNKNOWN_ZONE_ID' };
   }
   
@@ -128,5 +155,5 @@ export function validateProtocol(protocol: Protocol): Result<Protocol> {
     }
   }
   
-  return { ok: true, value: { ...protocol, computedTotalDuration: computedTotal } };
+  return { ok: true, value: { ...protocol, computedTotalDuration: brushingTotal } };
 }
