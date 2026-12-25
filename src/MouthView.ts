@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ZONES_12, ZONES_8, CHEWING_ZONES } from './protocol/zones';
 import { MOUTH_MANIFEST, validateManifest } from './MouthManifest';
+import { createBrushPath, BrushPath } from './brushPath';
 
 // ---------------------------------------------------------------------------
 // Public interface (unchanged from V1 — BrushingController depends on this)
@@ -154,6 +155,30 @@ export class MouthView implements MouthViewPort {
   // Animated toothbrush (procedural; can be swapped for a real GLB later)
   private toothbrush: THREE.Group | null = null;
 
+  // Coverage-based circular brushing path. The path spans the active zone's
+  // world-space bounding box and adds a small circular loop so the motion reads
+  // as circular brushing rather than a single-point orbit.
+  private brushPath: BrushPath | null = null;
+  private brushBounds: THREE.Box3 | null = null;
+  private brushZoneId = '';
+  private brushTime = 0;
+  private brushDisplayPos = new THREE.Vector3();
+  private brushDisplayInitialized = false;
+  private brushRegionKey = '';
+  private latestData: any = null;
+  private latestProtocol: any = null;
+  private modelLoaded = false;
+  private lastFrameTime = 0;
+  private visualSignature = '';
+
+  private readonly brushUpAxis = new THREE.Vector3(0, 1, 0);
+  private readonly brushTarget = new THREE.Vector3();
+  private readonly brushDirection = new THREE.Vector3();
+  private readonly brushQuaternion = new THREE.Quaternion();
+  private readonly brushSpin = new THREE.Quaternion();
+  private readonly cameraDirection = new THREE.Vector3();
+  private readonly brushCenter = new THREE.Vector3();
+
   // Camera state
   private cameraMode:     'auto' | 'manual' = 'auto';
   private reducedMotion:  boolean = false;
@@ -209,7 +234,8 @@ export class MouthView implements MouthViewPort {
     this.attachInputHandlers(canvas);
 
     window.addEventListener('resize', () => this.onResize());
-    this.renderer.setAnimationLoop(() => this.frame());
+    this.lastFrameTime = performance.now();
+    this.renderer.setAnimationLoop((now) => this.frame(now));
   }
 
   // ---------------------------------------------------------------------------
@@ -219,6 +245,8 @@ export class MouthView implements MouthViewPort {
   updateState(data: any, protocol: any): void {
     if (!protocol?.slots) return;
 
+    this.latestData = data;
+    this.latestProtocol = protocol;
     this.currentState = data.state;
     this.currentZoneIndex = data.currentZoneIndex ?? -1;
 
@@ -248,7 +276,109 @@ export class MouthView implements MouthViewPort {
       }
     });
 
+    this.applyVisualsIfChanged();
+    this.refreshBrushRegion(data, protocol);
+  }
+
+  private applyVisualsIfChanged(): void {
+    let signature = '';
+    for (const name of Object.keys(this.meshes)) {
+      if (this.activeMeshNames.has(name)) signature += 'a';
+      else if (this.upcomingMeshNames.has(name)) signature += 'u';
+      else if (this.completedMeshNames.has(name)) signature += 'c';
+      else signature += '-';
+    }
+    if (signature === this.visualSignature) return;
+    this.visualSignature = signature;
     this.applyVisuals();
+  }
+
+  private refreshBrushRegion(data: any, protocol: any): void {
+    // Pausing keeps the current path and freezes brushTime in the render loop.
+    if (data.state === 'PAUSED') return;
+
+    if (data.state === 'COUNTDOWN' || data.state === 'COMPLETED' || data.state === 'CANCELLED') {
+      if (this.brushPath || this.brushBounds) {
+        this.brushPath = null;
+        this.brushBounds = null;
+        this.brushZoneId = '';
+        this.brushRegionKey = '';
+        this.brushDisplayInitialized = false;
+      }
+      return;
+    }
+
+    let brushIndex = -1;
+    if (data.state === 'BRUSHING') {
+      const current = protocol.slots[data.currentZoneIndex];
+      if (current && current.type !== 'break') brushIndex = data.currentZoneIndex;
+    } else if (data.state === 'ZONE_TRANSITION') {
+      const next = protocol.slots[data.currentZoneIndex + 1];
+      if (next && next.type !== 'break') brushIndex = data.currentZoneIndex + 1;
+    }
+
+    const zone = brushIndex >= 0 ? protocol.slots[brushIndex] : null;
+    const zoneId = zone?.id ?? '';
+    const duration = zone?.duration ?? 0;
+    const key = `${zoneId}:${duration}:${this.modelLoaded ? '1' : '0'}`;
+    if (key === this.brushRegionKey) return;
+
+    this.brushRegionKey = key;
+    this.brushZoneId = zoneId;
+    this.brushBounds = zoneId ? this.computeZoneBounds(zoneId) : null;
+    this.brushPath = this.brushBounds && duration > 0
+      ? createBrushPath(
+          {
+            minX: this.brushBounds.min.x,
+            minY: this.brushBounds.min.y,
+            maxX: this.brushBounds.max.x,
+            maxY: this.brushBounds.max.y,
+          },
+          // Complete the sweep pattern within most of a section, bounded so a
+          // long section does not loop endlessly in the same few seconds.
+          { cycleSeconds: Math.min(16, Math.max(4, duration * 0.8)), loopPeriodSeconds: 1.6 },
+        )
+      : null;
+
+    const path = this.brushPath;
+    const bounds = this.brushBounds;
+    if (!path || !bounds) {
+      this.brushDisplayInitialized = false;
+      this.brushTime = 0;
+      return;
+    }
+
+    if (!this.brushDisplayInitialized) {
+      const start = path.at(0);
+      this.brushDisplayPos.set(start.x, start.y, this.frontZForBounds(bounds));
+      this.brushDisplayInitialized = true;
+    }
+
+    // Each new section restarts the loop/cycle; the display position keeps
+    // gliding from the previous region so the transition is not a jump.
+    this.brushTime = 0;
+  }
+
+  private computeZoneBounds(zoneId: string): THREE.Box3 | null {
+    const names = (ZONE_IDS_TO_PAIRS[zoneId] || [])
+      .map((p: string) => MOUTH_MANIFEST[p])
+      .filter((n): n is string => Boolean(n))
+      .map((n) => this.meshes[n])
+      .filter((m): m is THREE.Mesh => Boolean(m));
+    if (names.length === 0) return null;
+
+    this.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const mesh of names) box.expandByObject(mesh);
+    return box.isEmpty() ? null : box;
+  }
+
+  private frontZForBounds(bounds: THREE.Box3): number {
+    this.camera.getWorldDirection(this.cameraDirection);
+    const depth = Math.max(0, bounds.max.z - bounds.min.z);
+    const side = this.cameraDirection.z >= 0 ? -1 : 1;
+    const center = bounds.getCenter(new THREE.Vector3());
+    return center.z + side * depth / 2 + 0.45;
   }
 
   /** Used by BrushingController – kept but effectively superseded by focusZone. */
@@ -260,6 +390,11 @@ export class MouthView implements MouthViewPort {
     this.completedMeshNames.clear();
     this.activeMeshNames.clear();
     this.upcomingMeshNames.clear();
+    this.brushPath = null;
+    this.brushBounds = null;
+    this.brushZoneId = '';
+    this.brushRegionKey = '';
+    this.brushDisplayInitialized = false;
     Object.keys(this.meshes).forEach(n => this.completedMeshNames.add(n));
     this.applyVisuals();
   }
@@ -286,6 +421,44 @@ export class MouthView implements MouthViewPort {
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Debug/testing helper: exposes the active brush path and its live position.
+  // ---------------------------------------------------------------------------
+  getBrushDebugInfo(): {
+    visible: boolean;
+    state: string;
+    time: number;
+    position: [number, number, number] | null;
+    zoneId: string;
+    bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+    loopRadius: number;
+    cycleSeconds: number;
+    amplitudeX: number;
+    amplitudeY: number;
+  } {
+    return {
+      visible: this.toothbrush?.visible ?? false,
+      state: this.currentState,
+      time: this.brushTime,
+      position: this.toothbrush?.visible
+        ? (this.toothbrush.position.toArray() as [number, number, number])
+        : null,
+      zoneId: this.brushZoneId,
+      bounds: this.brushBounds
+        ? {
+            minX: this.brushBounds.min.x,
+            minY: this.brushBounds.min.y,
+            maxX: this.brushBounds.max.x,
+            maxY: this.brushBounds.max.y,
+          }
+        : null,
+      loopRadius: this.brushPath?.loopRadius ?? 0,
+      cycleSeconds: this.brushPath?.cycleSeconds ?? 0,
+      amplitudeX: this.brushPath?.amplitudeX ?? 0,
+      amplitudeY: this.brushPath?.amplitudeY ?? 0,
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -426,14 +599,28 @@ export class MouthView implements MouthViewPort {
       }
       this.scene.add(gltf.scene);
       this.applyVisuals();
+      this.modelLoaded = true;
+      if (this.latestData && this.latestProtocol) {
+        this.refreshBrushRegion(this.latestData, this.latestProtocol);
+      }
     });
   }
 
   // ---------------------------------------------------------------------------
   // Internal: rendering loop
   // ---------------------------------------------------------------------------
-  private frame(): void {
-    const now = performance.now();
+  private frame(now: number): void {
+    if (!this.lastFrameTime) this.lastFrameTime = now;
+    const dt = Math.min(now - this.lastFrameTime, 100);
+    this.lastFrameTime = now;
+
+    // Advance the demonstration clock only while a brushing phase is live.
+    // Pausing freezes both the countdown and the circular motion.
+    // brushTime is measured in seconds: brushPath/at() and the loop angle
+    // both expect seconds, while dt is in milliseconds.
+    if (this.brushPath && (this.currentState === 'BRUSHING' || this.currentState === 'ZONE_TRANSITION')) {
+      this.brushTime += dt / 1000;
+    }
 
     // Blink for upcoming zone (300 ms interval)
     if (now - this.lastBlinkTime > 300) {
@@ -457,8 +644,8 @@ export class MouthView implements MouthViewPort {
       if (t >= 1.0) {
         this.tween = null;
         this.currentTarget = {
-          pos:    this.tween ? this.tween.toPos.clone()  : basePos.clone(),
-          lookAt: this.tween ? this.tween.toLook.clone() : baseLook.clone(),
+          pos:    basePos.clone(),
+          lookAt: baseLook.clone(),
         };
       }
     } else {
@@ -468,53 +655,60 @@ export class MouthView implements MouthViewPort {
       this.applyManualOffsets(basePos, baseLook);
     }
 
-    this.animateToothbrush(now);
+    this.animateToothbrush(dt);
 
     this.renderer.render(this.scene, this.camera);
   }
 
-  /** Animate the toothbrush in a gentle circular scrubbing motion over the active teeth. */
-  private animateToothbrush(now: number): void {
+  /**
+   * Move the procedural toothbrush along a coverage-based circular path.
+   *
+   * The path is a 2:3 Lissajous sweep across the active zone's bounding box
+   * with a small circular loop riding on top. The display position is eased
+   * toward the path so section changes glide instead of snapping. Bristles are
+   * aligned toward the highlighted region and roll with the loop.
+   */
+  private animateToothbrush(dt: number): void {
     if (!this.toothbrush || this.reducedMotion) {
       if (this.toothbrush) this.toothbrush.visible = false;
       return;
     }
-    // Only scrub while brushing a real zone (never during a rinse break).
-    const brushing = this.currentState === 'BRUSHING' && this.activeMeshNames.size > 0;
-    if (!brushing) {
+    if (!this.brushPath || !this.brushBounds) {
       this.toothbrush.visible = false;
       return;
     }
 
-    // World-space centre of the teeth currently being brushed
-    let center = new THREE.Vector3();
-    let count = 0;
-    this.activeMeshNames.forEach((name) => {
-      const mesh = this.meshes[name];
-      if (mesh) {
-        const worldPos = new THREE.Vector3();
-        mesh.getWorldPosition(worldPos);
-        center.add(worldPos);
-        count++;
-      }
-    });
-    if (count === 0) {
-      this.toothbrush.visible = false;
-      return;
-    }
-    center.divideScalar(count);
+    const target = this.brushPath.at(this.brushTime);
+    const targetZ = this.frontZForBounds(this.brushBounds);
 
-    const t = now * 0.004;
-    const radius = 0.14;
-    const bob = Math.sin(now * 0.006) * 0.04;
+    if (!this.brushDisplayInitialized) {
+      this.brushDisplayPos.set(target.x, target.y, targetZ);
+      this.brushDisplayInitialized = true;
+    } else {
+      // The follow time constant is short enough that the fast Lissajous sweep
+      // still reaches the edges of the highlighted region; section changes
+      // still glide because the target itself only changes on section reset.
+      const alpha = 1 - Math.exp(-dt / 80);
+      this.brushDisplayPos.x += (target.x - this.brushDisplayPos.x) * alpha;
+      this.brushDisplayPos.y += (target.y - this.brushDisplayPos.y) * alpha;
+      this.brushDisplayPos.z += (targetZ - this.brushDisplayPos.z) * alpha;
+    }
+
+    this.brushBounds.getCenter(this.brushCenter);
+    this.brushTarget.set(this.brushDisplayPos.x, this.brushDisplayPos.y, this.brushCenter.z);
+    this.brushDirection.subVectors(this.brushTarget, this.brushDisplayPos);
+    if (this.brushDirection.lengthSq() < 1e-8) this.brushDirection.set(0, -1, 0);
+    this.brushDirection.normalize();
 
     this.toothbrush.visible = true;
-    this.toothbrush.position.copy(center);
-    this.toothbrush.position.x += Math.cos(t) * radius;
-    this.toothbrush.position.y += Math.sin(t * 1.3) * radius * 0.6 + bob;
-    this.toothbrush.position.z += 0.5; // slightly in front of the tooth surface
-    this.toothbrush.lookAt(center);
-    this.toothbrush.rotation.set(0, 0, Math.sin(t * 2) * 0.25);
+    this.toothbrush.position.copy(this.brushDisplayPos);
+
+    // The procedural toothbrush is modelled with bristles along +Y.
+    this.brushQuaternion.setFromUnitVectors(this.brushUpAxis, this.brushDirection);
+    const loopAngle = (this.brushTime / 1.6) * Math.PI * 2;
+    this.brushSpin.setFromAxisAngle(this.brushDirection, Math.sin(loopAngle) * 0.9);
+    this.brushQuaternion.premultiply(this.brushSpin);
+    this.toothbrush.quaternion.copy(this.brushQuaternion);
   }
 
   /** Apply manual pan/zoom/rotation on top of a base camera position. */

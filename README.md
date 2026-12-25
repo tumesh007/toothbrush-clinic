@@ -396,8 +396,8 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner sign \
 | Property | Value |
 |---|---|
 | Application ID | `com.example.toothbrushclinic` |
-| Version name | `1.0` |
-| Version code | `1` |
+| Version name | `2.1` |
+| Version code | `2` |
 | Min SDK | API 24 (Android 7.0) |
 | Target SDK | API 36 (Android 16) |
 
@@ -472,7 +472,14 @@ toothbrush-clinic/
 
 ## Changelog
 
-### V2 — `feature/v2-3d-mouth-camera` (current)
+### V2.1 — current
+
+- Brushing screen: removed the top dip/header space, added a compact floating position chip, and replaced the pause control with a compact animated countdown ring (green → yellow → red). Pausing freezes the ring and progress; resuming continues exactly; the ring resets per section.
+- Full-region circular brushing: 2:3 Lissajous sweep with a small loop riding the sweep. The brush clock is now measured in seconds, so the toothbrush tracks the path and covers the full highlighted region on mobile and desktop.
+- "Get ready before start (apply toothpaste)" adds a 5 second option alongside the existing 0/10/20/30/40/50/60 second choices.
+- Version 2.1 (Android versionCode 2).
+
+### V2 — `feature/v2-3d-mouth-camera`
 
 **3D Model**
 - Regenerated `public/mouth.glb` using `scripts/create_mouth_v2.py`

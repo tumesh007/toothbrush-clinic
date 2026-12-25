@@ -38,3 +38,37 @@ test('settings, duration presets, persistence, pause, resume and cancellation', 
   await tapControl(page, page.locator('#btn-exit'));
   await expect(page.getByRole('heading', { name: 'Toothbrush Clinic' })).toBeVisible();
 });
+
+test('5 second get-ready option is selectable, persisted and delays the start', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  await page.setViewportSize({ width: 480, height: 800 });
+  await page.goto('/');
+
+  const openSettings = async () => {
+    await page.locator('#btn-settings').click();
+    await expect(page.getByRole('heading', { name: 'Parent Gate' })).toBeAttached();
+    await page.locator('.ans[data-val="5"]').click();
+    await expect(page.getByRole('heading', { name: 'Settings' })).toBeAttached();
+  };
+
+  await openSettings();
+  const fiveSecondOption = page.locator('input[name="get-ready-delay"][value="5"]');
+  await expect(fiveSecondOption).toBeAttached();
+  await fiveSecondOption.check();
+  await page.locator('#btn-save').click();
+  await expect(page.locator('#btn-start')).toBeVisible();
+
+  // The choice must survive a reload.
+  await page.reload();
+  await openSettings();
+  await expect(fiveSecondOption).toBeChecked();
+  await page.locator('#btn-save').click();
+
+  // Start should enter a 5 second GET READY countdown before brushing.
+  await page.locator('#btn-start').click();
+  await expect(page.locator('#current-zone')).toHaveText('GET READY');
+  await expect(page.locator('#remaining-seconds')).toHaveText('5');
+  await page.waitForTimeout(5200);
+  await expect(page.locator('#current-zone')).toHaveAttribute('data-state', 'BRUSHING');
+  await expect(page.locator('#current-zone')).not.toHaveText('GET READY');
+});

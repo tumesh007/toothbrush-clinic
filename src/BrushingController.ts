@@ -16,7 +16,8 @@ export class BrushingController {
     private haptics: HapticPort,
     private keepAwake: KeepAwakePort,
     private settings: Settings,
-    private onStateChange: (data: SessionData) => void
+    private onStateChange: (data: SessionData) => void,
+    private onCountdownTick?: (data: SessionData) => void,
   ) {}
 
   async start(protocol: Protocol): Promise<CommandResult> {
@@ -94,7 +95,9 @@ export class BrushingController {
     const data = this.sm.getSessionData();
     this.mouthView.updateState(data, this.currentProtocol);
 
-    // Only notify if something changed that UI cares about (e.g. remaining seconds, state, zone)
+    // Only re-render the full UI when the section/state changes. The countdown
+    // ring is updated separately at the controller tick rate so the timer stays
+    // accurate without re-creating the DOM on every animation frame.
     if (
       !this.lastSessionData ||
       this.lastSessionData.state !== data.state ||
@@ -103,10 +106,17 @@ export class BrushingController {
     ) {
       this.lastSessionData = data;
       this.onStateChange(data);
-      
-      if (data.state === 'COUNTDOWN' && data.remainingSeconds > 0 && data.remainingSeconds <= 3 && this.settings.countdownSound) {
-        this.sound.playTick();
-      }
+    }
+
+    if (
+      this.onCountdownTick &&
+      (data.state === 'COUNTDOWN' || data.state === 'BRUSHING' || data.state === 'ZONE_TRANSITION')
+    ) {
+      this.onCountdownTick(data);
+    }
+
+    if (data.state === 'COUNTDOWN' && data.remainingSeconds > 0 && data.remainingSeconds <= 3 && this.settings.countdownSound) {
+      this.sound.playTick();
     }
   }
 
@@ -143,6 +153,9 @@ export class BrushingController {
           if (this.settings.voice) {
             this.voice.speak("Good. Next section.");
           }
+          // Start framing the next zone during the transition so the camera
+          // and the circular brushing motion arrive together.
+          this.mouthView.focusZone(ev.toZoneId);
           break;
         case 'Halfway':
           if (this.settings.voice) {
