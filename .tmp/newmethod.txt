@@ -1,0 +1,57 @@
+  private buildToothbrush(): void {
+    const W = 1;
+    const group = new THREE.Group();
+    this.toothbrush = group;
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3ba8e6, roughness: 0.35, metalness: 0.05 });
+    const plateMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.35, metalness: 0.05 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.50, metalness: 0.0 });
+    const bristleLen = 0.40 * W;
+    const headLen = 1.55 * W;
+    const headWid = 0.62 * W;
+    const headThick = 0.20 * W;
+    const tuftGeo = new THREE.CylinderGeometry(0.04*W, 0.012*W, bristleLen, 8);
+    tuftGeo.rotateX(Math.PI/2);
+    const allTufts=[];
+    for (let ix=0; ix<6; ix++){
+      const x = -headLen*0.34 + (headLen*0.68)*(ix/5);
+      for (let iy=0; iy<3; iy++){
+        const y = -headWid*0.26 + (headWid*0.52)*(iy/2);
+        allTufts.push({x,y});
+      }
+    }
+    const tuftMesh = new THREE.InstancedMesh(tuftGeo, bodyMat, allTufts.length);
+    const dummy = new THREE.Object3D();
+    allTufts.forEach((t,i)=>{
+      dummy.position.set(t.x, t.y, bristleLen/2);
+      dummy.updateMatrix();
+      tuftMesh.setMatrixAt(i,dummy.matrix);
+    });
+    tuftMesh.instanceMatrix.needsUpdate=true;
+    group.add(tuftMesh);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(headLen, headWid, headThick), plateMat);
+    const zHeadCenter = bristleLen + headThick/2;
+    plate.position.set(0,0, bristleLen - 0.02*W + headThick/2);
+    group.add(plate);
+    const handlePivot = new THREE.Group();
+    handlePivot.position.set(headLen*0.42, 0, zHeadCenter);
+    handlePivot.rotation.y = -0.14;
+    group.add(handlePivot);
+    const latheAxisGroup = new THREE.Group();
+    latheAxisGroup.rotation.z = -Math.PI/2;
+    latheAxisGroup.scale.set(1.0,1.0,0.72);
+    handlePivot.add(latheAxisGroup);
+    const y1=1.8*W, y2=4.2*W, y3=5.4*W;
+    const n=8;
+    const seg1Pts=[];
+    for(let i=0;i<=n;i++){const frac=i/n; seg1Pts.push(new THREE.Vector2(0.10*W+(0.18*W-0.10*W)*frac, frac*y1));}
+    latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg1Pts,16), bodyMat));
+    const seg2Pts=[];
+    for(let i=0;i<=n;i++){const frac=i/n; seg2Pts.push(new THREE.Vector2(0.18*W+(0.20*W-0.18*W)*Math.sin(frac*Math.PI), y1+frac*(y2-y1)));}
+    latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg2Pts,16), gripMat));
+    const seg3Pts=[];
+    for(let i=0;i<=n;i++){const frac=i/n; seg3Pts.push(new THREE.Vector2(0.18*W*(1-frac), y2+frac*(y3-y2)));}
+    latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg3Pts,16), bodyMat));
+    group.visible=false;
+    this.scene.add(group);
+    console.log('W',W,'y1',y1,'y2',y2,'y3',y3);
+  }
