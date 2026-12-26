@@ -6,6 +6,16 @@ import { LocalStorageSettingsStore, WebVoicePort, WebSoundPort, WebHapticPort, W
 import { createAutoProtocol } from './protocol/allocation';
 import { SessionData } from './protocol/StateMachine';
 import { ZONES_12, ZONES_8, CHEWING_ZONES } from './protocol/zones';
+import {
+  COUNTDOWN_COLORS,
+  getCountdownColor,
+  getCountdownFraction,
+  formatRemainingSeconds,
+} from './protocol/countdown';
+
+const USER_NAME = 'Tushar';
+const COUNTDOWN_RING_R = 20;
+const COUNTDOWN_CIRCUMFERENCE = 2 * Math.PI * COUNTDOWN_RING_R;
 
 class ClockAdapter {
   now() { return performance.now(); }
@@ -106,6 +116,73 @@ async function init() {
     return settings.chewing ? settings.zoneMode + 4 : settings.zoneMode;
   }
 
+  function countdownOffset(data: SessionData): number {
+    return COUNTDOWN_CIRCUMFERENCE * (1 - getCountdownFraction(data));
+  }
+
+  function countdownColor(data: SessionData): string {
+    return COUNTDOWN_COLORS[getCountdownColor(getCountdownFraction(data))];
+  }
+
+  function countdownButtonHTML(data: SessionData): string {
+    return `
+      <button id="btn-pause" class="pause-countdown" type="button"
+        style="--countdown-color:${countdownColor(data)}"
+        aria-label="Pause brushing, ${formatRemainingSeconds(data.remainingSeconds)} remaining">
+        <span class="pause-ring" aria-hidden="true">
+          <svg viewBox="0 0 48 48" focusable="false">
+            <circle class="ring-track" cx="24" cy="24" r="20"></circle>
+            <circle class="ring-progress" id="countdown-ring" cx="24" cy="24" r="20"
+              stroke-dasharray="${COUNTDOWN_CIRCUMFERENCE.toFixed(3)}"
+              stroke-dashoffset="${countdownOffset(data).toFixed(3)}"></circle>
+          </svg>
+          <svg class="pause-icon" viewBox="0 0 16 16" focusable="false">
+            <rect x="4" y="3" width="3.2" height="10" rx="1.1"></rect>
+            <rect x="8.8" y="3" width="3.2" height="10" rx="1.1"></rect>
+          </svg>
+        </span>
+        <span class="pause-copy">
+          <span class="pause-label">Pause</span>
+          <span class="pause-time"><span id="remaining-seconds">${formatRemainingSeconds(data.remainingSeconds)}</span></span>
+        </span>
+      </button>
+    `;
+  }
+
+  function pausedCountdownHTML(data: SessionData): string {
+    return `
+      <div class="paused-countdown" style="--countdown-color:${countdownColor(data)}">
+        <span class="paused-ring" aria-hidden="true">
+          <svg viewBox="0 0 48 48" focusable="false">
+            <circle class="ring-track" cx="24" cy="24" r="20"></circle>
+            <circle class="ring-progress is-frozen" cx="24" cy="24" r="20"
+              stroke-dasharray="${COUNTDOWN_CIRCUMFERENCE.toFixed(3)}"
+              stroke-dashoffset="${countdownOffset(data).toFixed(3)}"></circle>
+          </svg>
+        </span>
+        <span class="paused-copy">
+          <span class="paused-eyebrow">Time paused</span>
+          <span class="paused-time">${formatRemainingSeconds(data.remainingSeconds)} left</span>
+        </span>
+      </div>
+    `;
+  }
+
+  function updateCountdownUI(data: SessionData): void {
+    const ring = document.getElementById('countdown-ring') as SVGCircleElement | null;
+    const button = document.getElementById('btn-pause') as HTMLButtonElement | null;
+    const time = document.getElementById('remaining-seconds');
+    if (!ring || !button || !time) return;
+
+    ring.style.strokeDashoffset = String(countdownOffset(data));
+    button.style.setProperty('--countdown-color', countdownColor(data));
+    time.textContent = formatRemainingSeconds(data.remainingSeconds);
+    button.setAttribute(
+      'aria-label',
+      `Pause brushing, ${formatRemainingSeconds(data.remainingSeconds)} remaining`,
+    );
+  }
+
   function showHome() {
     mouthViewContainer.style.visibility = 'hidden';
     mouthView.resetCamera();
@@ -162,7 +239,7 @@ async function init() {
               ${m} minutes
             </label>`).join('')}
           <p style="font-weight:bold; margin:16px 0 6px;">Get ready before start (apply toothpaste)</p>
-          ${[0, 10, 20, 30, 40, 50, 60].map((s: number) => `
+          ${[0, 5, 10, 20, 30, 40, 50, 60].map((s: number) => `
             <label style="display:flex; align-items:center; padding:10px; margin:4px 0; border:2px solid ${settings.getReadyDelaySeconds===s?'#007bff':'#ccc'}; border-radius:8px; cursor:pointer;">
               <input type="radio" name="get-ready-delay" value="${s}" ${settings.getReadyDelaySeconds===s?'checked':''} style="margin-right:10px;">
               ${s === 0 ? 'None — start immediately' : s + ' seconds'}
@@ -225,7 +302,8 @@ async function init() {
 
     controller = new BrushingController(
       sm, mouthView, voice, sound, haptics, keepAwake, settings,
-      (data) => updateBrushingUI(data, pRes.value)
+      (data) => updateBrushingUI(data, pRes.value),
+      (data) => updateCountdownUI(data),
     );
     await controller.start(pRes.value);
   }
@@ -233,13 +311,16 @@ async function init() {
   function updateBrushingUI(data: SessionData, protocol: any) {
     if (data.state === 'COMPLETED') { showComplete(data, protocol); return; }
     if (data.state === 'CANCELLED') { showHome(); return; }
-    if (data.state === 'PAUSED')    { showPaused(); return; }
+    if (data.state === 'PAUSED')    { showPaused(data); return; }
 
     const existingClock = document.getElementById('remaining-seconds');
     const existingZone = document.getElementById('current-zone');
     if (existingClock && existingZone && existingZone.dataset.state === data.state &&
         existingZone.dataset.zone === (data.currentZone ?? '')) {
-      existingClock.textContent = String(data.remainingSeconds);
+      // Same section: update the countdown in place. No DOM rebuild, so the
+      // ring stays smooth and the 3D scene keeps rendering without flicker.
+      existingClock.textContent = formatRemainingSeconds(data.remainingSeconds);
+      updateCountdownUI(data);
       return;
     }
 
@@ -256,49 +337,56 @@ async function init() {
       : 'Done!';
 
     const isChewing = data.currentZone?.includes('chewing');
-    const headerColor = isBreak ? '#ff9800' : (isChewing ? '#ff8f00' : '#007bff');
-
     const zoneInstruction = isBreak
       ? 'Spit and rinse your mouth.'
       : isChewing
         ? 'Top/chewing surface of back teeth'
         : 'Brush with gentle circular motions on each tooth.';
 
+    const mode = isBreak ? 'break' : data.state;
+
     renderUI(`
-      <div class="ui-screen" style="display:flex; flex-direction:column; justify-content:space-between; gap:16px; font-family:sans-serif; color:#333; pointer-events:none;">
-        <div style="background:#e8f5e9; color:#2e7d32; padding:10px 16px; border-radius:10px; font-size:14px; font-weight:600; text-align:center; box-shadow:0 2px 8px rgba(0,0,0,0.08);">
-          Tip: brush each tooth with gentle circular motions
+      <div class="ui-screen brushing-screen" data-mode="${mode}">
+        <div class="brush-topbar">
+          <div class="brand"><span aria-hidden="true">🦷</span> Toothbrush Clinic</div>
+          <div class="user"><span class="avatar" aria-hidden="true">T</span><span>${USER_NAME}</span></div>
         </div>
-        <div style="background:rgba(255,255,255,0.95); backdrop-filter:blur(8px); padding:12px 16px; border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,0.15); display:flex; align-items:center; justify-content:space-between; border-left:6px solid ${headerColor};">
-          <div id="current-zone" data-state="${data.state}" data-zone="${data.currentZone ?? ''}" style="flex:1;">
-            <div style="font-weight:bold; font-size:19px; color:#1a202c;">${currentLabel}</div>
-            <div style="font-size:12px; color:#718096; margin-top:2px;">${zoneInstruction}</div>
+
+        <div class="position-chip" title="${zoneInstruction}">
+          <span class="position-pulse" aria-hidden="true"></span>
+          <div class="position-copy">
+            <span class="position-eyebrow">Brushing position</span>
+            <span id="current-zone" class="position-zone" data-state="${data.state}" data-zone="${data.currentZone ?? ''}" aria-live="polite">${currentLabel}</span>
           </div>
-          <div style="display:flex; align-items:baseline; background:#edf2f7; padding:6px 14px; border-radius:10px; margin-left:12px;">
-            <span id="remaining-seconds" style="font-size:36px; font-weight:800; font-family:monospace; color:#2d3748; line-height:1;">${data.remainingSeconds}</span>
-            <span style="font-size:14px; font-weight:600; color:#718096; margin-left:2px;">s</span>
-          </div>
+          <span class="position-hint">Circular motions</span>
         </div>
-        <div style="flex:1;"></div>
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <button id="btn-pause" style="padding:14px 22px; font-size:17px; font-weight:bold; border-radius:10px; border:none; background:#ffc107; color:#212529; box-shadow:0 3px 10px rgba(0,0,0,0.2); pointer-events:auto;">⏸ Pause</button>
-          <div style="background:rgba(255,255,255,0.92); backdrop-filter:blur(6px); padding:8px 14px; border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,0.1); font-size:13px; text-align:right; max-width:60%;">
-            <div style="color:#718096;">Next section:</div>
-            <div style="font-weight:bold; color:#2d3748;">${nextLabel}</div>
+
+        <div class="brush-spacer"></div>
+
+        <div class="brush-dock">
+          ${countdownButtonHTML(data)}
+          <div class="next-chip">
+            <span class="next-eyebrow">Next section</span>
+            <span id="next-section" class="next-zone">${nextLabel}</span>
           </div>
         </div>
       </div>
     `);
     document.getElementById('btn-pause')!.onclick = () => controller?.pause();
+    updateCountdownUI(data);
   }
 
-  function showPaused() {
+  function showPaused(data: SessionData) {
     renderUI(`
-      <div class="ui-screen" style="background: rgba(255,255,255,0.9); display:flex; flex-direction:column; align-items:center; justify-content:center; font-family:sans-serif; pointer-events: auto;">
-        <h2>BRUSHING PAUSED</h2>
-        <button id="btn-resume" style="padding:15px 30px; font-size:20px; margin: 10px; border-radius: 8px; border:none; background:#28a745; color:white;">Resume</button>
-        <button id="btn-restart" style="padding:15px 30px; font-size:20px; margin: 10px; border-radius: 8px; border:1px solid #ccc; background:white;">Restart</button>
-        <button id="btn-exit" style="padding:15px 30px; font-size:20px; margin: 10px; border-radius: 8px; border:none; background:#dc3545; color:white;">Exit</button>
+      <div class="ui-screen paused-screen">
+        <div class="paused-card">
+          <div class="paused-icon" aria-hidden="true">⏸</div>
+          <h2>BRUSHING PAUSED</h2>
+          ${pausedCountdownHTML(data)}
+          <button id="btn-resume" class="paused-button paused-button--primary">Resume</button>
+          <button id="btn-restart" class="paused-button">Restart</button>
+          <button id="btn-exit" class="paused-button paused-button--danger">Exit</button>
+        </div>
       </div>
     `);
     document.getElementById('btn-resume')!.onclick = () => controller?.resume();

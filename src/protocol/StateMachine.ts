@@ -19,6 +19,10 @@ export interface SessionData {
   currentZone: string | null;
   currentZoneIndex: number;
   remainingSeconds: number; // For display, ceil(remainingMs / 1000)
+  /** Milliseconds remaining in the current phase; used for smooth countdown rings. */
+  remainingMs: number;
+  /** Total duration of the current phase in milliseconds. */
+  phaseDurationMs: number;
   elapsedSeconds: number; // For display, total cumulative brushing time in seconds
   totalSeconds: number; // total brushing time required
 }
@@ -35,7 +39,8 @@ export class SessionStateMachine {
   private currentZoneIndex = -1;
   private lastAcceptedTimestamp = 0;
   
-  private currentPhaseEndMs = 0; 
+  private currentPhaseEndMs = 0;
+  private currentPhaseStartMs = 0;
   private remainingMsAtPause = 0;
   private pausedState: SessionState | null = null;
   private currentPhaseIsBreak = false;
@@ -89,11 +94,16 @@ export class SessionStateMachine {
     const now = this.clock.now();
     if (now < this.lastAcceptedTimestamp) return { ok: false, code: 'CLOCK_REGRESSION' };
     
+    // Preserve the original phase duration across the pause. Without this the
+    // paused time would be folded into the phase length and the countdown
+    // ring would rescale (jump backwards) on resume.
+    const phaseDuration = Math.max(0, this.currentPhaseEndMs - this.currentPhaseStartMs);
     this.state = this.pausedState;
     this.pausedState = null;
     this.lastAcceptedTimestamp = now;
     this.currentPhaseEndMs = now + this.remainingMsAtPause;
-    
+    this.currentPhaseStartMs = this.currentPhaseEndMs - phaseDuration;
+
     this.events.push({ type: 'Resumed' });
     return { ok: true };
   }
@@ -142,6 +152,7 @@ export class SessionStateMachine {
   
   private enterPhase(phase: SessionState, durationMs: number, currentNow: number) {
     this.state = phase;
+    this.currentPhaseStartMs = currentNow;
     this.currentPhaseEndMs = currentNow + durationMs;
   }
 
@@ -208,18 +219,25 @@ export class SessionStateMachine {
   getSessionData(): SessionData {
     let currentZone = null;
     let remainingSeconds = 0;
-    
+    let remainingMs = 0;
+
+    const phaseDurationMs = Math.max(0, this.currentPhaseEndMs - this.currentPhaseStartMs);
+
     if (this.state === 'COUNTDOWN') {
       remainingSeconds = Math.ceil(Math.max(0, this.currentPhaseEndMs - this.lastAcceptedTimestamp) / 1000);
+      remainingMs = Math.max(0, this.currentPhaseEndMs - this.lastAcceptedTimestamp);
     } else if (this.state === 'BRUSHING') {
       currentZone = this.protocol?.slots[this.currentZoneIndex]?.id || null;
       remainingSeconds = Math.ceil(Math.max(0, this.currentPhaseEndMs - this.lastAcceptedTimestamp) / 1000);
+      remainingMs = Math.max(0, this.currentPhaseEndMs - this.lastAcceptedTimestamp);
     } else if (this.state === 'ZONE_TRANSITION') {
       currentZone = this.protocol?.slots[this.currentZoneIndex]?.id || null;
       // During transition, UI often shows the next zone's full duration as remaining, or 0. Let's just say 0 or transition remaining.
       remainingSeconds = Math.ceil(Math.max(0, this.currentPhaseEndMs - this.lastAcceptedTimestamp) / 1000);
+      remainingMs = Math.max(0, this.currentPhaseEndMs - this.lastAcceptedTimestamp);
     } else if (this.state === 'PAUSED') {
       remainingSeconds = Math.ceil(this.remainingMsAtPause / 1000);
+      remainingMs = this.remainingMsAtPause;
       if (this.pausedState === 'BRUSHING' || this.pausedState === 'ZONE_TRANSITION') {
         currentZone = this.protocol?.slots[this.currentZoneIndex]?.id || null;
       }
@@ -232,6 +250,8 @@ export class SessionStateMachine {
       currentZone,
       currentZoneIndex: this.currentZoneIndex,
       remainingSeconds,
+      remainingMs,
+      phaseDurationMs,
       elapsedSeconds: Math.floor(this.cumulativeBrushingMs / 1000),
       totalSeconds: this.protocol?.computedTotalDuration || 0
     };
