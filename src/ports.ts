@@ -32,8 +32,49 @@ export interface Settings {
   /** Seconds to wait before the first brushing zone starts (apply toothpaste). 0 = start immediately. */
   getReadyDelaySeconds: number;
 
+  /** Rinse break length in seconds. 0 disables rinse breaks entirely. */
+  rinseDurationSec: RinseDurationSec;
+  /** Brushing time between rinse breaks. */
+  rinseIntervalSec: RinseIntervalSec;
+
   /** Testing mode: turns the "Next Section" card into a skip button. */
   testingMode: boolean;
+}
+
+export type RinseDurationSec = 0 | 3 | 5 | 10 | 15;
+export type RinseIntervalSec = 60 | 90 | 120;
+
+export const RINSE_DURATION_OPTIONS: readonly RinseDurationSec[] = [0, 3, 5, 10, 15];
+export const RINSE_INTERVAL_OPTIONS: readonly RinseIntervalSec[] = [60, 90, 120];
+
+export const DEFAULT_RINSE_DURATION_SEC: RinseDurationSec = 10;
+export const DEFAULT_RINSE_INTERVAL_SEC: RinseIntervalSec = 60;
+
+export function isRinseDurationSec(value: unknown): value is RinseDurationSec {
+  return value === 0 || value === 3 || value === 5 || value === 10 || value === 15;
+}
+
+export function isRinseIntervalSec(value: unknown): value is RinseIntervalSec {
+  return value === 60 || value === 90 || value === 120;
+}
+
+export interface RinseSettings {
+  rinseDurationSec: RinseDurationSec;
+  rinseIntervalSec: RinseIntervalSec;
+}
+
+/**
+ * Per-field validation with safe defaults. Missing, corrupted, or out-of-range
+ * values fall back to the shipped defaults so old `clinic_settings` payloads
+ * migrate without crashing.
+ */
+export function sanitizeRinseSettings(input: Partial<Settings> | null | undefined): RinseSettings {
+  const duration = input?.rinseDurationSec;
+  const interval = input?.rinseIntervalSec;
+  return {
+    rinseDurationSec: isRinseDurationSec(duration) ? duration : DEFAULT_RINSE_DURATION_SEC,
+    rinseIntervalSec: isRinseIntervalSec(interval) ? interval : DEFAULT_RINSE_INTERVAL_SEC,
+  };
 }
 
 export interface SettingsStore {
@@ -73,8 +114,13 @@ export class InMemorySettingsStore implements SettingsStore {
     cameraMode: 'auto',
     reducedAnimation: false,
     getReadyDelaySeconds: 30,
+    rinseDurationSec: DEFAULT_RINSE_DURATION_SEC,
+    rinseIntervalSec: DEFAULT_RINSE_INTERVAL_SEC,
     testingMode: false,
   };
-  async load() { return { ...this.settings }; }
+  async load() {
+    const settings = { ...this.settings };
+    return { ...settings, ...sanitizeRinseSettings(settings) };
+  }
   async save(settings: Settings) { this.settings = { ...settings }; }
 }
