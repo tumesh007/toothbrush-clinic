@@ -1293,8 +1293,9 @@ export function buildZoneSweepProfile(
   numSamples: number = 48
 ): SweepProfile {
   const { N, T, meshes } = frame;
-  const tWindow = W * 0.6;
-  const clearanceW = 0.03 * W;
+  const tWindow = W * 0.6; // matches test verifyProfileClearance() T-window
+  const clearanceW = 0.03 * W + 0.005; // 0.03W plus small safety margin for FP/sub-sample gaps
+  const subSamples = 4; // sub-samples per segment for envelope checking
 
   // Order meshes deterministically along T (arch tangent).
   const meshCenter = (m: { geometry: { attributes: { position: { count: number; getX: (i: number) => number; getY: (i: number) => number; getZ: (i: number) => number } } }; matrixWorld: THREE.Matrix4 }) => {
@@ -1335,10 +1336,12 @@ export function buildZoneSweepProfile(
 
   // Raw samples at evenly spaced u values.
   // Store targetN = maxN + clearanceW (absolute N coordinate the brush must reach).
-  const raw: { u: number; position: THREE.Vector3; targetN: number }[] = [];
+  const positions: THREE.Vector3[] = [];
+  const rawTargetN: number[] = [];
   for (let i = 0; i < numSamples; i++) {
     const u = i / (numSamples - 1);
     const pos = sampleArcLengthPolyline(enamelPoints, u);
+    positions.push(pos);
 
     // T-window enamel envelope at this sample's T coordinate.
     const tPos = pos.dot(T);
@@ -1358,28 +1361,71 @@ export function buildZoneSweepProfile(
         }
       }
     }
-    raw.push({ u, position: pos, targetN: maxN + clearanceW });
+    rawTargetN[i] = maxN + clearanceW;
   }
 
-  // Moving-average smoothing on targetN that never drops below raw envelope.
+  // Smooth raw targetN with moving average; never drop below raw envelope.
   const halfWindow = 1; // +/- 1 sample
   const smoothed: number[] = [];
   for (let i = 0; i < numSamples; i++) {
     let sum = 0;
     let count = 0;
     for (let j = Math.max(0, i - halfWindow); j <= Math.min(numSamples - 1, i + halfWindow); j++) {
-      sum += raw[j].targetN;
+      sum += rawTargetN[j];
       count++;
     }
-    const smoothedVal = sum / count;
-    smoothed.push(Math.max(smoothedVal, raw[i].targetN));
+    smoothed.push(Math.max(sum / count, rawTargetN[i]));
   }
 
-  const samples: SweepProfileSample[] = raw.map((r, i) => ({
-    u: r.u,
-    position: r.position.clone(),
-    // nClearance is targetN - position.dot(N) at this sample.
-    nClearance: smoothed[i] - r.position.dot(N),
+  // Compute max enamel envelope at sub-samples within each segment.
+  // This is purely geometric - independent of our targetN values.
+  const maxSubSeg: number[] = []; // length numSamples - 1
+  const uStep = 1 / (numSamples - 1);
+  for (let i = 0; i < numSamples - 1; i++) {
+    let maxEnv = -Infinity;
+    for (let s = 1; s <= subSamples - 1; s++) {
+      const f = s / subSamples;
+      const subU = i * uStep + f * uStep;
+      const subPos = sampleArcLengthPolyline(enamelPoints, subU);
+      const subT = subPos.dot(T);
+      let subMaxN = subPos.dot(N);
+      for (const mesh of meshes) {
+        const position = mesh.geometry.attributes.position;
+        if (!position) continue;
+        const e = mesh.matrixWorld.elements;
+        for (let j = 0; j < position.count; j++) {
+          const wx = e[0] * position.getX(j) + e[4] * position.getY(j) + e[8] * position.getZ(j) + e[12];
+          const wy = e[1] * position.getX(j) + e[5] * position.getY(j) + e[9] * position.getZ(j) + e[13];
+          const wz = e[2] * position.getX(j) + e[6] * position.getY(j) + e[10] * position.getZ(j) + e[14];
+          const tCoord = wx * T.x + wy * T.y + wz * T.z;
+          if (Math.abs(tCoord - subT) <= tWindow) {
+            const nCoord = wx * N.x + wy * N.y + wz * N.z;
+            if (nCoord > subMaxN) subMaxN = nCoord;
+          }
+        }
+      }
+      const subEnv = subMaxN + clearanceW;
+      if (subEnv > maxEnv) maxEnv = subEnv;
+    }
+    maxSubSeg[i] = maxEnv;
+  }
+
+  // Lift each sample to clear both adjacent segment envelopes.
+  // effective[i] >= maxSubSeg[i-1] (left segment) and >= maxSubSeg[i] (right segment),
+  // so linear interpolation between effective[i] and effective[i+1] is always
+  // >= maxSubSeg[i] for any frac in [0,1] - no staircase, no discontinuity.
+  const effective: number[] = [];
+  for (let i = 0; i < numSamples; i++) {
+    const leftSeg = i > 0 ? maxSubSeg[i - 1] : -Infinity;
+    const rightSeg = i < numSamples - 1 ? maxSubSeg[i] : -Infinity;
+    effective[i] = Math.max(smoothed[i], leftSeg, rightSeg);
+  }
+
+  const samples: SweepProfileSample[] = positions.map((pos, i) => ({
+    u: i / (numSamples - 1),
+    position: pos.clone(),
+    // nClearance is effective targetN - position.dot(N) at this sample.
+    nClearance: effective[i] - pos.dot(N),
   }));
 
   return {
@@ -1396,12 +1442,12 @@ export function buildZoneSweepProfile(
       const a = samples[idx];
       const b = samples[idx + 1];
       const pos = new THREE.Vector3().lerpVectors(a.position, b.position, frac);
-      // Use Math.max of adjacent targetN values so the interpolated clearance
-      // never drops below the higher of the two enamel envelopes, preventing
-      // N-axis popping over interdental gaps between samples.
+      // Smooth linear interpolation between adjacent precomputed targetN values.
+      // Segment endpoints were pre-lifted so interpolation never dips below
+      // rawEnvelope + 0.03W at intermediate sub-samples.
       const targetNA = a.position.dot(N) + a.nClearance;
       const targetNB = b.position.dot(N) + b.nClearance;
-      const interpTargetN = Math.max(targetNA, targetNB);
+      const interpTargetN = targetNA + (targetNB - targetNA) * frac;
       return pos.clone().addScaledVector(N, interpTargetN - pos.dot(N));
     },
   };

@@ -187,6 +187,9 @@ function verifyProfileClearance(zoneId: string, frame: { N: THREE.Vector3; T: TH
 
   let minClearance = Infinity;
   let maxClearance = -Infinity;
+  let maxClearanceU = -1;
+  let minClearanceU = -1;
+  let minClearanceMesh = '';
 
   for (let s = 0; s < SAMPLES; s++) {
     const u = s / (SAMPLES - 1);
@@ -206,12 +209,19 @@ function verifyProfileClearance(zoneId: string, frame: { N: THREE.Vector3; T: TH
         if (Math.abs(tCoord - tPos) > tWindow) continue;
         const v = new THREE.Vector3(wx, wy, wz);
         const signedDist = brushPos.clone().sub(v).dot(N);
-        minSignedDist = Math.min(minSignedDist, signedDist);
+        if (signedDist < minSignedDist) {
+          minSignedDist = signedDist;
+          minClearanceU = u;
+          minClearanceMesh = m.name;
+        }
       }
     }
 
     minClearance = Math.min(minClearance, minSignedDist);
-    maxClearance = Math.max(maxClearance, minSignedDist);
+    if (minSignedDist > maxClearance) {
+      maxClearance = minSignedDist;
+      maxClearanceU = u;
+    }
   }
 
   // Endpoint distance
@@ -232,11 +242,11 @@ function verifyProfileClearance(zoneId: string, frame: { N: THREE.Vector3; T: TH
   const endpointDist = first.distanceTo(last);
   const endpointDistInToothWidths = endpointDist / W;
 
-  return { minClearance, maxClearance, clearance, endpointDistInToothWidths };
+  return { minClearance, maxClearance, maxClearanceU, minClearanceU, minClearanceMesh, clearance, endpointDistInToothWidths };
 }
 
 // Collect clearance results for the final report
-const clearanceResults: Array<{ zoneId: string; toothCount: number; minClearance: number; maxClearance: number; clearance: number; endpointDistInToothWidths: number }> = [];
+const clearanceResults: Array<{ zoneId: string; toothCount: number; minClearance: number; maxClearance: number; maxClearanceU: number; minClearanceU: number; minClearanceMesh: string; clearance: number; endpointDistInToothWidths: number }> = [];
 
 // ---------------------------------------------------------------------------
 // 1. Sweep timing (7.0 s cycle)
@@ -371,6 +381,22 @@ describe('sweep profile clearance across ALL zones (production code path)', () =
       const result = verifyProfileClearance(zone.id, frame, profile);
       clearanceResults.push({ zoneId: zone.id, toothCount, ...result });
 
+      // Diagnostics: report min clearance failure details (before expect)
+      if (result.minClearance < result.clearance - 1e-6) {
+        console.log(
+          `  [FAIL] ${zone.id}: minClearance=${result.minClearance.toFixed(6)} at u=${result.minClearanceU.toFixed(2)} ` +
+          `mesh=${result.minClearanceMesh} need=${result.clearance.toFixed(6)} shortfall=${(result.clearance - result.minClearance).toFixed(6)}`
+        );
+      }
+
+      // Diagnostics: report where max clearance occurs
+      if (result.maxClearance > 0.12) {
+        console.log(
+          `  [DIAG] ${zone.id}: maxClearance=${result.maxClearance.toFixed(4)} at u=${result.maxClearanceU.toFixed(2)} ` +
+          `(teeth=${toothCount}, threshold=0.03W=${result.clearance.toFixed(4)})`
+        );
+      }
+
       expect(result.minClearance).toBeGreaterThanOrEqual(result.clearance - 1e-6);
       expect(result.endpointDistInToothWidths).toBeGreaterThan(3.5);
     });
@@ -378,13 +404,44 @@ describe('sweep profile clearance across ALL zones (production code path)', () =
 
   it('prints full per-zone clearance table', () => {
     console.log('\n=== Per-Zone Clearance Table (all zones) ===');
-    console.log('Zone                              Teeth  MinClearance  MaxClearance  Clearance(0.03W)  EndpointDist/ToothWidths');
-    console.log('--------------------------------  -----  ------------  ------------  ------------------  ----------------------');
+    console.log('Zone                              Teeth  MinClearance  MaxClearance  MaxClearance@u  MinClearance@u  Clearance(0.03W)  EndpointDist/ToothWidths');
+    console.log('--------------------------------  -----  ------------  ------------  --------------  --------------  ------------------  ----------------------');
     for (const r of clearanceResults.sort((a, b) => a.zoneId.localeCompare(b.zoneId))) {
       console.log(
-        `${r.zoneId.padEnd(32)} ${String(r.toothCount).padStart(4)}  ${r.minClearance.toFixed(4).padStart(12)}  ${r.maxClearance.toFixed(4).padStart(12)}  ${r.clearance.toFixed(4).toString().padStart(16)}  ${r.endpointDistInToothWidths.toFixed(2)}`
+        `${r.zoneId.padEnd(32)} ${String(r.toothCount).padStart(4)}  ${r.minClearance.toFixed(4).padStart(12)}  ${r.maxClearance.toFixed(4).padStart(12)}  ${r.maxClearanceU.toFixed(2).padStart(14)}  ${r.minClearanceU.toFixed(2).padStart(14)}  ${r.clearance.toFixed(4).toString().padStart(16)}  ${r.endpointDistInToothWidths.toFixed(2)}`
       );
     }
     console.log(`\nSingle-tooth width W = ${W.toFixed(4)}, clearance = ${(CLEARANCE_W_FACTOR * W).toFixed(4)}\n`);
+  });
+
+  it('smooth N clearance: no discrete jumps between consecutive fine u-steps', () => {
+    const fineStep = 0.002;
+    let globalMaxDeltaN = 0;
+    let globalMaxDeltaNZone = '';
+
+    for (const zone of ALL_ZONES) {
+      const frame = computeZoneFrameStandalone(zone.id, meshes);
+      if (!frame) continue;
+      const profile = buildZoneSweepProfile(frame, W);
+      let prevN: number | null = null;
+      for (let u = 0; u <= 1; u += fineStep) {
+        const p = profile.getPositionAt(u);
+        const n = p.dot(frame.N);
+        if (prevN !== null) {
+          const d = Math.abs(n - prevN);
+          if (d > globalMaxDeltaN) {
+            globalMaxDeltaN = d;
+            globalMaxDeltaNZone = zone.id;
+          }
+        }
+        prevN = n;
+      }
+    }
+
+    // Max |ΔN| per 0.002s step should be small (no staircase jumps).
+    // With smooth linear interpolation, adjacent fine steps should differ by
+    // at most a few hundredths of a unit. Flag anything above 0.05 as a discontinuity.
+    console.log(`\n  Max |ΔN| per ${fineStep} step: ${globalMaxDeltaN.toFixed(6)} (zone: ${globalMaxDeltaNZone})`);
+    expect(globalMaxDeltaN).toBeLessThan(0.05);
   });
 });
