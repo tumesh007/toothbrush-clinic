@@ -357,7 +357,7 @@ sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 ### Debug build
 
 ```bash
-npm run build
+npm run build:mobile
 npx cap sync android
 cd android
 ./gradlew assembleDebug
@@ -376,7 +376,7 @@ keytool -genkeypair \
   -dname "CN=Your Name, O=Your Org, C=IN"
 
 # 2. Build release variant
-npm run build && npx cap sync android
+npm run build:mobile && npx cap sync android
 cd android && ./gradlew assembleRelease
 
 # 3. Sign with apksigner
@@ -395,7 +395,7 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner sign \
 
 | Property | Value |
 |---|---|
-| Application ID | `com.example.toothbrushclinic` |
+| Application ID | `io.github.tumesh007.toothbrushclinic` |
 | Version name | `2.1` |
 | Version code | `2` |
 | Min SDK | API 24 (Android 7.0) |
