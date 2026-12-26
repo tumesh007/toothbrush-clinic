@@ -69,6 +69,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-v${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           prerelease: true
           files: toothbrush-clinic-debug-v${{ github.run_number }}.apk
         env:
