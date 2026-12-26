@@ -14,6 +14,7 @@ export class LocalStorageSettingsStore implements SettingsStore {
     cameraMode: 'auto',
     reducedAnimation: false,
     getReadyDelaySeconds: 30,
+    testingMode: false,
   };
 
   async load(): Promise<Settings> {

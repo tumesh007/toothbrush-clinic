@@ -75,7 +75,8 @@ async function init() {
   const keepAwake = new WebKeepAwakePort();
   
   let controller: BrushingController | null = null;
-  
+  let lastNextSectionTap = 0; // debounce timestamp for testing-mode next-section skips
+
   function renderUI(html: string) {
     uiLayer.innerHTML = html;
   }
@@ -263,6 +264,11 @@ async function init() {
           <label style="display:block; padding:8px 0;"><input type="checkbox" id="chk-voice" ${settings.voice?'checked':''}> Voice instructions</label>
           <label style="display:block; padding:8px 0;"><input type="checkbox" id="chk-sound" ${settings.sound?'checked':''}> Sound effects</label>
           <label style="display:block; padding:8px 0;"><input type="checkbox" id="chk-haptics" ${settings.haptics?'checked':''}> Vibration</label>
+          <p style="font-weight:bold; margin:20px 0 6px;">Testing</p>
+          <label style="display:block; padding:10px; margin:4px 0; border:2px solid #ccc; border-radius:8px; cursor:pointer;">
+            <input type="checkbox" id="chk-testing-mode" ${settings.testingMode?'checked':''} style="margin-right:10px; width:18px; height:18px; accent-color:#007bff;">
+            <span><strong>Testing Mode</strong><br><small style="color:#666;">Turn the "Next Section" card into a button to skip sections quickly.</small></span>
+          </label>
           <button id="btn-save" style="width:100%; padding:16px; font-size:20px; margin-top:24px; border-radius:10px; border:none; background:#28a745; color:white;">Save &amp; Exit</button>
           <a href="https://tumesh007.github.io/" style="display:block; width:100%; box-sizing:border-box; padding:14px; margin:8px 0 24px; border:1px solid #ccc; border-radius:10px; color:#333; text-align:center; text-decoration:none;">Home</a>
         </div>
@@ -283,6 +289,7 @@ async function init() {
       settings.voice     = (document.getElementById('chk-voice')    as HTMLInputElement).checked;
       settings.sound     = (document.getElementById('chk-sound')    as HTMLInputElement).checked;
       settings.haptics   = (document.getElementById('chk-haptics')  as HTMLInputElement).checked;
+      settings.testingMode = (document.getElementById('chk-testing-mode') as HTMLInputElement).checked;
       mouthView.setCameraMode(settings.cameraMode);
       mouthView.setReducedMotion(settings.reducedAnimation);
       await store.save(settings);
@@ -363,14 +370,45 @@ async function init() {
 
         <div class="brush-dock">
           ${countdownButtonHTML(data)}
-          <div class="next-chip">
-            <span class="next-eyebrow">Next section</span>
-            <span id="next-section" class="next-zone">${nextLabel}</span>
-          </div>
+          ${settings.testingMode
+            ? `
+            <button id="btn-next-section" class="next-section-btn next-section-btn--testing" type="button"
+              aria-label="Skip to next section (testing mode)">
+              <span class="next-eyebrow">Next section</span>
+              <div class="next-row">
+                <span id="next-section" class="next-zone">${nextLabel}</span>
+                <span class="skip-pill">SKIP \u23F9</span>
+              </div>
+            </button>`
+            : `
+            <div class="next-chip">
+              <span class="next-eyebrow">Next section</span>
+              <span id="next-section" class="next-zone">${nextLabel}</span>
+            </div>`
+          }
         </div>
       </div>
     `);
     document.getElementById('btn-pause')!.onclick = () => controller?.pause();
+
+    const nextBtn = document.getElementById('btn-next-section') as HTMLButtonElement | null;
+    if (nextBtn) {
+      nextBtn.onclick = (e) => {
+        e.preventDefault();
+        const now = performance.now();
+        if (now - lastNextSectionTap < 250) return; // debounce: ignore rapid taps
+        lastNextSectionTap = now;
+        controller?.skipSection();
+      };
+    }
+
+    // Place the 3D viewport's Reset View pill beside the brushing topbar so it
+    // can never collide with the bottom HUD controls on narrow viewports.
+    const resetBtn = mouthView.getResetButton();
+    const topbar = document.querySelector('.brush-topbar') as HTMLElement | null;
+    if (topbar && resetBtn && !topbar.contains(resetBtn)) {
+      topbar.appendChild(resetBtn);
+    }
     updateCountdownUI(data);
   }
 
