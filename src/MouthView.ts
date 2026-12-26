@@ -821,18 +821,17 @@ export class MouthView implements MouthViewPort {
    * Move the procedural toothbrush with a strict orthonormal surface frame
    * (T, B, N) per brushing zone.
    *
-   *  P_base = P_enamel + N * (bristleLen + headHalfThick + clearance)
-   *      where P_enamel is the outermost surface point along N (support point),
-   *      so the whole brush stays on the +N side of the enamel and the bristle
-   *      tips kiss the surface with a small clearance.
-   *  Bristles (modelled along local -Y) point along -N; head long axis (local
-   *  Z) runs along T (horizontal along the dental arch).
-   *  Circular scrubbing lives strictly in the (T, B) plane:
-   *      orbitOffset = T * (radiusT * cos(omega * t)) + B * (radiusB * sin(omega * t))
-   *  with zero N-axis oscillation, so an outside zone can never swing behind
-   *  the teeth onto the inside. As the orbit sweeps along the arch tangent the
-   *  frame is recomputed at the current sweep angle so the brush hugs the
-   *  curved enamel instead of chord-cutting through the teeth.
+   *  The brush head centre sweeps from the first highlighted tooth centre to
+   *  the last highlighted tooth centre over SWEEP_CYCLE_SEC seconds (one-way
+   *  pass in ~half a cycle), driven by u = 0.5 - 0.5 * cos(2*pi*t / SWEEP_CYCLE_SEC).
+   *  On 6-tooth front zones this glides from the left canine centre to the
+   *  right canine centre; on 4-tooth side/back zones from the 1st to the 4th
+   *  highlighted tooth centre.
+   *  A circular Fones scrub runs at ORBIT_HZ strictly in the local (T, B)
+   *  tangent plane with zero N-axis penetration, superimposed on the sweep.
+   *
+   *  P_base = sweepPos + N * clearance + orbitOffset(T,B)
+   *  Bristles point along -N; head long axis (local Z) runs along T.
    */
   private animateToothbrush(dt: number): void {
     if (!this.toothbrush || this.reducedMotion) {
@@ -860,47 +859,44 @@ export class MouthView implements MouthViewPort {
     }
 
     const W = this.toothbrushW;
-    const worldUp = new THREE.Vector3(0, 1, 0);
     const t = this.brushTime;
 
-    // ~1.43 scrub circles per second.
-    const omega = (2 * Math.PI) / 0.70;
+    // --- Sweep across teeth: u goes 0 -> 1 -> 0 over SWEEP_CYCLE_SEC ---
+    // One-way pass (canine-to-canine or 1st-to-4th tooth) takes ~3.5 s.
+    const SWEEP_CYCLE_SEC = 7.0;
+    const u = 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / SWEEP_CYCLE_SEC);
+
+    // Order zone tooth centres left-to-right along screen X so the sweep always
+    // travels from the left-side tooth to the right-side tooth on screen.
+    const centers = frame.meshes.map((m) => {
+      const box = new THREE.Box3().setFromObject(m);
+      return box.getCenter(new THREE.Vector3());
+    });
+    centers.sort((a, b) => a.x - b.x);
+
+    const sweepFrom = centers[0];
+    const sweepTo = centers[centers.length - 1];
+    const sweepPos = new THREE.Vector3().lerpVectors(sweepFrom, sweepTo, u);
+
+    // --- Circular Fones scrub at ORBIT_HZ in the (T, B) plane, zero N ---
+    const ORBIT_HZ = 1.05;
+    const omega = 2 * Math.PI * ORBIT_HZ;
     const radiusT = 0.28 * W;
     const radiusB = 0.22 * W;
 
-    // Sweep position along the arch tangent; the frame follows the arch
-    // curvature so the brush never chord-cuts through the teeth.
-    const sweep = radiusT * Math.cos(omega * t);
-    const delta = frame.archRadius > 1e-6 ? sweep / frame.archRadius : 0;
-
-    // Surface normal at the swept position (arch-following rotation about Y).
-    const N = frame.N.clone().applyAxisAngle(worldUp, delta).normalize();
-
-    // Arch tangent: horizontal along the row of teeth.
-    let T = new THREE.Vector3().crossVectors(worldUp, N);
-    if (T.lengthSq() < 1e-8) {
-      T.copy(frame.T); // chewing surfaces: N ~ +/- Y, keep the zone tangent
-    }
-    T.normalize();
-    const B = new THREE.Vector3().crossVectors(N, T).normalize();
+    const N = frame.N;
+    const T = frame.T;
+    const B = frame.B;
 
     // Pure tangent-plane circular orbit: no N-axis component whatsoever.
     const orbitOffset = new THREE.Vector3()
       .addScaledVector(T, radiusT * Math.cos(omega * t))
       .addScaledVector(B, radiusB * Math.sin(omega * t));
 
-    // Outermost enamel point along the surface normal at this sweep point.
-    const P_enamel = this.supportPointAlong(frame.meshes, N);
-
-    const rT = 0.25 * W;
-    const rB = 0.20 * W;
-    const orbitOffset2 = new THREE.Vector3()
-      .addScaledVector(T, rT * Math.cos(omega * t))
-      .addScaledVector(B, rB * Math.sin(omega * t));
-
-    const anchor = P_enamel.clone()
+    // Brush head centre: sweep target + small N clearance + Fones orbit (T,B only).
+    const anchor = sweepPos.clone()
       .addScaledVector(N, 0.03 * W)
-      .add(orbitOffset2);
+      .add(orbitOffset);
 
     this.toothbrush.position.copy(anchor);
 
@@ -909,7 +905,7 @@ export class MouthView implements MouthViewPort {
 
     this.toothbrush.visible = true;
 
-    const contact = P_enamel.clone().add(orbitOffset);
+    const contact = sweepPos.clone().add(orbitOffset);
     this.updateFoamBubbles(contact.x, contact.y, contact.z, N);
   }
 
