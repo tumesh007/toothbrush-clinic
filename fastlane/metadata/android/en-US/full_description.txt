@@ -1,0 +1,9 @@
+Toothbrush Clinic is a kid-friendly guided brushing timer.
+
+It walks children through brushing each zone of their teeth using an interactive 3D mouth model. Zones highlight one at a time, with a timer per zone and gentle rinse breaks in between.
+
+Features:
+- Guided 3D brushing with per-zone timers
+- Rinse breaks between zones
+- Offline, privacy-friendly: no accounts, no analytics, no network calls
+- Works entirely on-device
