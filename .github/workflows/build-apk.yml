@@ -43,13 +43,12 @@ jobs:
 
       - name: Ensure hardwareAccelerated on Application
         run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
           node <<'NODE'
           const fs = require('fs');
-          const p = process.env.MANIFEST;
+          const p = 'android/app/src/main/AndroidManifest.xml';
           let s = fs.readFileSync(p, 'utf8');
           if (!/android:hardwareAccelerated="true"/.test(s)) {
-            s = s.replace(/<application(\s)/, '<application android:hardwareAccelerated="true"$1');
+            s = s.replace(/<application(?=[\s>])/, '<application android:hardwareAccelerated="true"');
             fs.writeFileSync(p, s);
           }
           NODE
