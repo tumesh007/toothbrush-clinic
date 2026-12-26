@@ -54,6 +54,28 @@ export interface ZoneFrame {
   meshes: THREE.Mesh[];
 }
 
+/**
+ * One precomputed sample of the sweep profile at a given u (0..1).
+ * `position` is the enamel polyline point before N clearance is applied.
+ * `nClearance` is the N offset to add: (envelope at this T slice) + 0.03W - position.dot(N).
+ */
+export interface SweepProfileSample {
+  u: number;
+  position: THREE.Vector3;
+  nClearance: number;
+}
+
+/**
+ * Precomputed sweep profile for a zone: evenly spaced u samples with
+ * monotonic/moving-average smoothed N clearance that never drops below
+ * the raw enamel envelope + 0.03W. Provides O(1) lookup per frame.
+ */
+export interface SweepProfile {
+  samples: SweepProfileSample[];
+  /** Interpolate brush head centre at u (0..1), N clearance already applied. */
+  getPositionAt(u: number): THREE.Vector3;
+}
+
 // ---------------------------------------------------------------------------
 // Zone → mesh-name mapping (same as V1)
 // ---------------------------------------------------------------------------
@@ -184,6 +206,11 @@ export class MouthView implements MouthViewPort {
   // active zone. Computed once per zone from the loaded GLB; refreshed whenever
   // the brush region key changes in refreshBrushRegion().
   private zoneFrameCache = new Map<string, ZoneFrame>();
+
+  // Cached precomputed sweep profile per zone (O(1) per-frame lookup).
+  // Built once when a zone loads; never recomputed during animation.
+  private sweepProfileCache = new Map<string, SweepProfile>();
+
   private brushZoneId = '';
   private brushTime = 0;
   private brushRegionKey = '';
@@ -343,6 +370,11 @@ export class MouthView implements MouthViewPort {
     const frame = this.computeZoneFrame(zoneId);
     if (!frame) return;
     this.zoneFrameCache.set(zoneId, frame);
+
+    // Precompute and cache the sweep profile once per zone (O(1) per-frame lookup).
+    // This moves the T-window vertex envelope scan out of the animation loop.
+    const profile = buildZoneSweepProfile(frame, this.toothbrushW);
+    this.sweepProfileCache.set(zoneId, profile);
   }
 
   /**
@@ -360,71 +392,13 @@ export class MouthView implements MouthViewPort {
    *  P_enamel (computed per frame with supportPointAlong()) is the outermost
    *  surface point of the active tooth row along N - never the tooth
    *  centerline.
+   *
+   *  Exported standalone so unit tests use the exact same normal computation
+   *  path as MouthView at runtime.
    */
   private computeZoneFrame(zoneId: string): ZoneFrame | null {
-    const names = (ZONE_IDS_TO_PAIRS[zoneId] || [])
-      .map((p: string) => MOUTH_MANIFEST[p])
-      .filter((n): n is string => Boolean(n))
-      .map((n) => this.meshes[n])
-      .filter((m): m is THREE.Mesh => Boolean(m));
-    if (names.length === 0) return null;
-
     this.scene.updateMatrixWorld(true);
-    const box = new THREE.Box3();
-    for (const mesh of names) box.expandByObject(mesh);
-    if (box.isEmpty()) return null;
-    const center = box.getCenter(new THREE.Vector3());
-
-    // Average vertex normal of the active surfaces, transformed to world space.
-    const normalSum = new THREE.Vector3();
-    let normalCount = 0;
-    for (const mesh of names) {
-      const normalMatrix = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
-      const position = mesh.geometry.attributes.position;
-      const normal = mesh.geometry.attributes.normal;
-      if (!position || !normal) continue;
-      for (let i = 0; i < position.count; i++) {
-        normalSum.add(
-          new THREE.Vector3(normal.getX(i), normal.getY(i), normal.getZ(i)).applyMatrix3(normalMatrix),
-        );
-        normalCount++;
-      }
-    }
-    let N = normalCount > 0 ? normalSum.divideScalar(normalCount).normalize() : new THREE.Vector3(0, 0, 1);
-
-    const worldUp = new THREE.Vector3(0, 1, 0);
-
-    // Dental arch centreline in the XZ plane (from scripts/create_mouth_v2.py:
-    // arch ellipse centred at x = 0, z = -ARCH_B = -5.6).
-    const ARCH_CENTER_Z = -5.6;
-    const radial = new THREE.Vector3(center.x, 0, center.z - ARCH_CENTER_Z);
-    const archRadius = radial.length();
-    const R0 = archRadius > 1e-6 ? radial.clone().normalize() : new THREE.Vector3(0, 0, 1);
-
-    const isChewing = zoneId.includes('chewing');
-    const isUpper = center.y > 0;
-    const isInner = zoneId.includes('inner');
-
-    if (isChewing) {
-      // Occlusal normal straight into the bite gap: +Y lower, -Y upper.
-      N = isUpper ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 1, 0);
-    } else if (isInner) {
-      if (N.dot(R0) > 0) N.negate(); // inward toward the tongue / mouth centre
-    } else {
-      if (N.dot(R0) < 0) N.negate(); // outward toward the lips / cheeks / camera
-    }
-
-    // Arch tangent: horizontal unit vector along the row of teeth.
-    let T = new THREE.Vector3().crossVectors(worldUp, N);
-    if (T.lengthSq() < 1e-8) {
-      // Chewing surfaces: N ~ +/-Y, so fall back to the arch tangent.
-      T.crossVectors(N, R0);
-    }
-    T.normalize();
-
-    const B = new THREE.Vector3().crossVectors(N, T).normalize();
-
-    return { N, T, B, archRadius, meshes: names };
+    return computeZoneFrameStandalone(zoneId, this.meshes);
   }
 
   /**
@@ -866,48 +840,24 @@ export class MouthView implements MouthViewPort {
     const SWEEP_CYCLE_SEC = 7.0;
     const u = 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / SWEEP_CYCLE_SEC);
 
-    // Order zone tooth meshes deterministically along the arch tangent (frame.T)
-    // so camera rotation cannot flip the sweep endpoints.
-    const orderedMeshes = [...frame.meshes].sort((a, b) => {
-      const ca = new THREE.Box3().setFromObject(a).getCenter(new THREE.Vector3());
-      const cb = new THREE.Box3().setFromObject(b).getCenter(new THREE.Vector3());
-      return ca.dot(frame.T) - cb.dot(frame.T);
-    });
-
-    // Outermost enamel front point of each tooth along N (P_enamel per tooth).
-    const enamelPoints = orderedMeshes.map((m) =>
-      this.supportPointAlong([m], frame.N)
-    );
-
-    // Sample the arc-length-parameterized polyline through all enamel points.
-    let sweepPos = sampleArcLengthPolyline(enamelPoints, u);
-
-    // Enforce enamel clearance: at sweepPos's T coordinate, find the outermost
-    // enamel vertex among all zone meshes within a T window, and push sweepPos
-    // out to that envelope so the brush never clips behind any tooth surface.
-    {
-      const tPos = sweepPos.dot(frame.T);
-      const tWindow = W * 0.6;
-      const N = frame.N;
-      const T = frame.T;
-      let maxN = sweepPos.dot(N);
-      for (const mesh of frame.meshes) {
-        const position = mesh.geometry.attributes.position;
-        if (!position) continue;
-        const e = mesh.matrixWorld.elements;
-        for (let i = 0; i < position.count; i++) {
-          const wx = e[0] * position.getX(i) + e[4] * position.getY(i) + e[8] * position.getZ(i) + e[12];
-          const wy = e[1] * position.getX(i) + e[5] * position.getY(i) + e[9] * position.getZ(i) + e[13];
-          const wz = e[2] * position.getX(i) + e[6] * position.getY(i) + e[10] * position.getZ(i) + e[14];
-          const tCoord = wx * T.x + wy * T.y + wz * T.z;
-          if (Math.abs(tCoord - tPos) <= tWindow) {
-            const nCoord = wx * N.x + wy * N.y + wz * N.z;
-            if (nCoord > maxN) maxN = nCoord;
-          }
-        }
+    // O(1) lookup: cached sweep profile built once when the zone loads.
+    // No per-frame vertex scanning in the animation loop.
+    let profile = this.sweepProfileCache.get(this.brushZoneId);
+    if (!profile) {
+      const frame = this.zoneFrameCache.get(this.brushZoneId);
+      if (frame) {
+        profile = buildZoneSweepProfile(frame, W);
+        this.sweepProfileCache.set(this.brushZoneId, profile);
       }
-      sweepPos.addScaledVector(N, maxN - sweepPos.dot(N) + 0.03 * W);
     }
+    if (!profile) {
+      this.toothbrush.visible = false;
+      this.foamBubbles.forEach((b) => (b.visible = false));
+      return;
+    }
+
+    // Brush head centre on the precomputed enamel polyline + N clearance.
+    const sweepPos = profile.getPositionAt(u);
 
     // --- Circular Fones scrub at ORBIT_HZ in the (T, B) plane, zero N ---
     const ORBIT_HZ = 1.05;
@@ -924,8 +874,7 @@ export class MouthView implements MouthViewPort {
       .addScaledVector(T, radiusT * Math.cos(omega * t))
       .addScaledVector(B, radiusB * Math.sin(omega * t));
 
-    // Brush head centre: enamel-enveloped polyline + Fones orbit (T,B only).
-    // (N clearance was already applied above to sweepPos.)
+    // Brush head centre: sweep profile (already includes N clearance) + Fones orbit (T,B only).
     const anchor = sweepPos.clone().add(orbitOffset);
 
     this.toothbrush.position.copy(anchor);
@@ -1244,4 +1193,216 @@ export function sampleArcLengthPolyline(points: THREE.Vector3[], u: number): THR
   }
 
   return points[points.length - 1].clone();
+}
+
+/**
+ * Standalone zone frame builder (same logic as MouthView.computeZoneFrame).
+ * Exported so unit tests use the exact same normal computation path as runtime.
+ */
+export function computeZoneFrameStandalone(
+  zoneId: string,
+  meshes: Record<string, THREE.Mesh>
+): ZoneFrame | null {
+  const names = (ZONE_IDS_TO_PAIRS[zoneId] || [])
+    .map((p: string) => MOUTH_MANIFEST[p])
+    .filter((n): n is string => Boolean(n))
+    .map((n) => meshes[n])
+    .filter((m): m is THREE.Mesh => Boolean(m));
+  if (names.length === 0) return null;
+
+  const box = new THREE.Box3();
+  for (const mesh of names) {
+    const position = mesh.geometry.attributes.position;
+    if (!position) continue;
+    const e = mesh.matrixWorld.elements;
+    for (let i = 0; i < position.count; i++) {
+      box.expandByPoint(new THREE.Vector3(
+        e[0] * position.getX(i) + e[4] * position.getY(i) + e[8] * position.getZ(i) + e[12],
+        e[1] * position.getX(i) + e[5] * position.getY(i) + e[9] * position.getZ(i) + e[13],
+        e[2] * position.getX(i) + e[6] * position.getY(i) + e[10] * position.getZ(i) + e[14],
+      ));
+    }
+  }
+  if (box.isEmpty()) return null;
+  const center = box.getCenter(new THREE.Vector3());
+
+  const normalSum = new THREE.Vector3();
+  let normalCount = 0;
+  for (const mesh of names) {
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+    const position = mesh.geometry.attributes.position;
+    const normal = mesh.geometry.attributes.normal;
+    if (!position || !normal) continue;
+    for (let i = 0; i < position.count; i++) {
+      normalSum.add(
+        new THREE.Vector3(normal.getX(i), normal.getY(i), normal.getZ(i)).applyMatrix3(normalMatrix),
+      );
+      normalCount++;
+    }
+  }
+  let N = normalCount > 0 ? normalSum.divideScalar(normalCount).normalize() : new THREE.Vector3(0, 0, 1);
+
+  const worldUp = new THREE.Vector3(0, 1, 0);
+
+  // Dental arch centreline in the XZ plane (from scripts/create_mouth_v2.py:
+  // arch ellipse centred at x = 0, z = -ARCH_B = -5.6).
+  const ARCH_CENTER_Z = -5.6;
+  const radial = new THREE.Vector3(center.x, 0, center.z - ARCH_CENTER_Z);
+  const archRadius = radial.length();
+  const R0 = archRadius > 1e-6 ? radial.clone().normalize() : new THREE.Vector3(0, 0, 1);
+
+  const isChewing = zoneId.includes('chewing');
+  const isUpper = center.y > 0;
+  const isInner = zoneId.includes('inner');
+
+  if (isChewing) {
+    // Occlusal normal straight into the bite gap: +Y lower, -Y upper.
+    N = isUpper ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 1, 0);
+  } else if (isInner) {
+    if (N.dot(R0) > 0) N.negate(); // inward toward the tongue / mouth centre
+  } else {
+    if (N.dot(R0) < 0) N.negate(); // outward toward the lips / cheeks / camera
+  }
+
+  // Arch tangent: horizontal unit vector along the row of teeth.
+  let T = new THREE.Vector3().crossVectors(worldUp, N);
+  if (T.lengthSq() < 1e-8) {
+    // Chewing surfaces: N ~ +/-Y, so fall back to the arch tangent.
+    T.crossVectors(N, R0);
+  }
+  T.normalize();
+
+  const B = new THREE.Vector3().crossVectors(N, T).normalize();
+
+  return { N, T, B, archRadius, meshes: names };
+}
+
+/**
+ * Build a precomputed sweep profile for a zone.
+ *
+ * Samples the arc-length enamel polyline at NUM_SAMPLES evenly spaced u values,
+ * computes the T-window enamel envelope at each sample, applies moving-average
+ * smoothing on N that never drops below the raw envelope + 0.03W, and returns
+ * a profile with O(1) getPositionAt(u) lookup.
+ *
+ * Exported for unit testing.
+ */
+export function buildZoneSweepProfile(
+  frame: ZoneFrame,
+  W: number,
+  numSamples: number = 48
+): SweepProfile {
+  const { N, T, meshes } = frame;
+  const tWindow = W * 0.6;
+  const clearanceW = 0.03 * W;
+
+  // Order meshes deterministically along T (arch tangent).
+  const meshCenter = (m: { geometry: { attributes: { position: { count: number; getX: (i: number) => number; getY: (i: number) => number; getZ: (i: number) => number } } }; matrixWorld: THREE.Matrix4 }) => {
+    const box = new THREE.Box3();
+    const position = m.geometry.attributes.position;
+    if (!position) return new THREE.Vector3();
+    const e = m.matrixWorld.elements;
+    for (let i = 0; i < position.count; i++) {
+      box.expandByPoint(new THREE.Vector3(
+        e[0] * position.getX(i) + e[4] * position.getY(i) + e[8] * position.getZ(i) + e[12],
+        e[1] * position.getX(i) + e[5] * position.getY(i) + e[9] * position.getZ(i) + e[13],
+        e[2] * position.getX(i) + e[6] * position.getY(i) + e[10] * position.getZ(i) + e[14],
+      ));
+    }
+    return box.getCenter(new THREE.Vector3());
+  };
+  const orderedMeshes = [...meshes].sort((a, b) => meshCenter(a).dot(T) - meshCenter(b).dot(T));
+
+  // Enamel front point of each tooth along N (P_enamel per tooth).
+  const enamelPoints = orderedMeshes.map((m) => {
+    let best = new THREE.Vector3();
+    let bestDot = -Infinity;
+    const position = m.geometry.attributes.position;
+    if (!position) return best;
+    const e = m.matrixWorld.elements;
+    for (let i = 0; i < position.count; i++) {
+      const wx = e[0] * position.getX(i) + e[4] * position.getY(i) + e[8] * position.getZ(i) + e[12];
+      const wy = e[1] * position.getX(i) + e[5] * position.getY(i) + e[9] * position.getZ(i) + e[13];
+      const wz = e[2] * position.getX(i) + e[6] * position.getY(i) + e[10] * position.getZ(i) + e[14];
+      const d = wx * N.x + wy * N.y + wz * N.z;
+      if (d > bestDot) {
+        bestDot = d;
+        best.set(wx, wy, wz);
+      }
+    }
+    return best;
+  });
+
+  // Raw samples at evenly spaced u values.
+  // Store targetN = maxN + clearanceW (absolute N coordinate the brush must reach).
+  const raw: { u: number; position: THREE.Vector3; targetN: number }[] = [];
+  for (let i = 0; i < numSamples; i++) {
+    const u = i / (numSamples - 1);
+    const pos = sampleArcLengthPolyline(enamelPoints, u);
+
+    // T-window enamel envelope at this sample's T coordinate.
+    const tPos = pos.dot(T);
+    let maxN = pos.dot(N);
+    for (const mesh of meshes) {
+      const position = mesh.geometry.attributes.position;
+      if (!position) continue;
+      const e = mesh.matrixWorld.elements;
+      for (let i = 0; i < position.count; i++) {
+        const wx = e[0] * position.getX(i) + e[4] * position.getY(i) + e[8] * position.getZ(i) + e[12];
+        const wy = e[1] * position.getX(i) + e[5] * position.getY(i) + e[9] * position.getZ(i) + e[13];
+        const wz = e[2] * position.getX(i) + e[6] * position.getY(i) + e[10] * position.getZ(i) + e[14];
+        const tCoord = wx * T.x + wy * T.y + wz * T.z;
+        if (Math.abs(tCoord - tPos) <= tWindow) {
+          const nCoord = wx * N.x + wy * N.y + wz * N.z;
+          if (nCoord > maxN) maxN = nCoord;
+        }
+      }
+    }
+    raw.push({ u, position: pos, targetN: maxN + clearanceW });
+  }
+
+  // Moving-average smoothing on targetN that never drops below raw envelope.
+  const halfWindow = 1; // +/- 1 sample
+  const smoothed: number[] = [];
+  for (let i = 0; i < numSamples; i++) {
+    let sum = 0;
+    let count = 0;
+    for (let j = Math.max(0, i - halfWindow); j <= Math.min(numSamples - 1, i + halfWindow); j++) {
+      sum += raw[j].targetN;
+      count++;
+    }
+    const smoothedVal = sum / count;
+    smoothed.push(Math.max(smoothedVal, raw[i].targetN));
+  }
+
+  const samples: SweepProfileSample[] = raw.map((r, i) => ({
+    u: r.u,
+    position: r.position.clone(),
+    // nClearance is targetN - position.dot(N) at this sample.
+    nClearance: smoothed[i] - r.position.dot(N),
+  }));
+
+  return {
+    samples,
+    getPositionAt(u: number): THREE.Vector3 {
+      u = Math.max(0, Math.min(1, u));
+      const idxF = u * (samples.length - 1);
+      const idx = Math.floor(idxF);
+      const frac = idxF - idx;
+      if (idx >= samples.length - 1) {
+        const last = samples[samples.length - 1];
+        return last.position.clone().addScaledVector(N, last.nClearance);
+      }
+      const a = samples[idx];
+      const b = samples[idx + 1];
+      const pos = new THREE.Vector3().lerpVectors(a.position, b.position, frac);
+      // Use Math.max of adjacent targetN values so the interpolated clearance
+      // never drops below the higher of the two enamel envelopes, preventing
+      // N-axis popping over interdental gaps between samples.
+      const targetNA = a.position.dot(N) + a.nClearance;
+      const targetNB = b.position.dot(N) + b.nClearance;
+      const interpTargetN = Math.max(targetNA, targetNB);
+      return pos.clone().addScaledVector(N, interpTargetN - pos.dot(N));
+    },
+  };
 }
