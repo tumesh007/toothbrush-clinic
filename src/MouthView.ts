@@ -692,6 +692,15 @@ export class MouthView implements MouthViewPort {
     const seg3Pts=[];
     for(let i=0;i<=n;i++){const frac=i/n; seg3Pts.push(new THREE.Vector2(0.18*W*(1-frac), y2+frac*(y3-y2)));}
     latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg3Pts,16), bodyMat));
+    for (let i = 0; i < 4; i++) {
+      const bubble = new THREE.Mesh(
+        new THREE.SphereGeometry(0.04 * W, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, depthWrite: false, roughness: 0.1 }),
+      );
+      bubble.visible = false;
+      this.scene.add(bubble);
+      this.foamBubbles.push(bubble);
+    }
     group.visible=false;
     this.scene.add(group);
     console.log('W',W,'y1',y1,'y2',y2,'y3',y3);
