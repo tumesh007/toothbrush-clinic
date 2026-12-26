@@ -376,11 +376,35 @@
       .next-section-btn:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
 
       .next-section-btn--testing {
-        border-color: rgba(0, 123, 255, 0.55);
-        background: rgba(0, 123, 255, 0.06);
+        border-color: rgba(255, 255, 255, 0.35);
+        background: #0f172a; /* dark navy */
+        color: #ffffff;
       }
       .next-section-btn--testing:hover {
-        background: rgba(0, 123, 255, 0.12);
+        background: #1e293b;
+      }
+      .next-section-btn--testing:active {
+        background: #1e293b;
+      }
+      .next-section-btn--testing .next-eyebrow {
+        color: #cbd5e1; /* light slate */
+      }
+      .next-section-btn--testing .next-zone {
+        color: #ffffff; /* crisp white */
+      }
+      .next-section-btn--testing .skip-pill {
+        background: rgba(255, 255, 255, 0.15);
+        color: #ffffff;
+        border-color: rgba(255, 255, 255, 0.35);
+      }
+
+      /* Compact Reset pill in the brushing topbar (right of the logo). The
+       * global button rule forces width: 100%; override it here so the Reset
+       * button never stretches across the header on narrow viewports. */
+      .brush-topbar #mouth-reset-view {
+        width: auto !important;
+        flex-shrink: 0 !important;
+        min-height: auto !important;
       }
 
       .next-row {
@@ -527,13 +551,14 @@
       @media (max-width: 420px) {
         .brush-topbar { font-size: 12.5px; }
         .position-chip { padding: 6px 11px; gap: 8px; }
-        .position-zone { max-width: 34vw; font-size: 13px; }
+        .position-zone { max-width: 72vw; font-size: 13px; }
         .position-hint { display: none; }
         .pause-countdown { min-height: 54px; padding-left: 6px; gap: 7px; }
         .pause-ring, .pause-ring svg { width: 42px; height: 42px; }
         .pause-time { font-size: 18px; }
         .next-chip { padding: 8px 11px; }
         .next-zone { font-size: 12px; }
+        .position-zone { max-width: 72vw; }
       }
 
       @media (max-width: 340px) {
