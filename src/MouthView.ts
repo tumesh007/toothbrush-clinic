@@ -821,16 +821,16 @@ export class MouthView implements MouthViewPort {
    * Move the procedural toothbrush with a strict orthonormal surface frame
    * (T, B, N) per brushing zone.
    *
-   *  The brush head centre sweeps from the first highlighted tooth centre to
-   *  the last highlighted tooth centre over SWEEP_CYCLE_SEC seconds (one-way
-   *  pass in ~half a cycle), driven by u = 0.5 - 0.5 * cos(2*pi*t / SWEEP_CYCLE_SEC).
-   *  On 6-tooth front zones this glides from the left canine centre to the
-   *  right canine centre; on 4-tooth side/back zones from the 1st to the 4th
-   *  highlighted tooth centre.
+   *  The brush head centre sweeps along an arc-length-parameterized polyline
+   *  through the outermost enamel front point of every highlighted tooth,
+   *  ordered deterministically along the zone's arch tangent (frame.T). u =
+   *  0.5 - 0.5 * cos(2*pi*t / SWEEP_CYCLE_SEC) runs 0 -> 1 -> 0 over a
+   *  7.0 s cycle (one-way pass ~3.5 s). On 6-tooth front zones this glides
+   *  canine-to-canine; on 4-tooth side/back zones it glides 1st-to-4th tooth.
    *  A circular Fones scrub runs at ORBIT_HZ strictly in the local (T, B)
    *  tangent plane with zero N-axis penetration, superimposed on the sweep.
    *
-   *  P_base = sweepPos + N * clearance + orbitOffset(T,B)
+   *  P_base = sweepPosOnPolyline + N * clearance + orbitOffset(T,B)
    *  Bristles point along -N; head long axis (local Z) runs along T.
    */
   private animateToothbrush(dt: number): void {
@@ -866,17 +866,48 @@ export class MouthView implements MouthViewPort {
     const SWEEP_CYCLE_SEC = 7.0;
     const u = 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / SWEEP_CYCLE_SEC);
 
-    // Order zone tooth centres left-to-right along screen X so the sweep always
-    // travels from the left-side tooth to the right-side tooth on screen.
-    const centers = frame.meshes.map((m) => {
-      const box = new THREE.Box3().setFromObject(m);
-      return box.getCenter(new THREE.Vector3());
+    // Order zone tooth meshes deterministically along the arch tangent (frame.T)
+    // so camera rotation cannot flip the sweep endpoints.
+    const orderedMeshes = [...frame.meshes].sort((a, b) => {
+      const ca = new THREE.Box3().setFromObject(a).getCenter(new THREE.Vector3());
+      const cb = new THREE.Box3().setFromObject(b).getCenter(new THREE.Vector3());
+      return ca.dot(frame.T) - cb.dot(frame.T);
     });
-    centers.sort((a, b) => a.x - b.x);
 
-    const sweepFrom = centers[0];
-    const sweepTo = centers[centers.length - 1];
-    const sweepPos = new THREE.Vector3().lerpVectors(sweepFrom, sweepTo, u);
+    // Outermost enamel front point of each tooth along N (P_enamel per tooth).
+    const enamelPoints = orderedMeshes.map((m) =>
+      this.supportPointAlong([m], frame.N)
+    );
+
+    // Sample the arc-length-parameterized polyline through all enamel points.
+    let sweepPos = sampleArcLengthPolyline(enamelPoints, u);
+
+    // Enforce enamel clearance: at sweepPos's T coordinate, find the outermost
+    // enamel vertex among all zone meshes within a T window, and push sweepPos
+    // out to that envelope so the brush never clips behind any tooth surface.
+    {
+      const tPos = sweepPos.dot(frame.T);
+      const tWindow = W * 0.6;
+      const N = frame.N;
+      const T = frame.T;
+      let maxN = sweepPos.dot(N);
+      for (const mesh of frame.meshes) {
+        const position = mesh.geometry.attributes.position;
+        if (!position) continue;
+        const e = mesh.matrixWorld.elements;
+        for (let i = 0; i < position.count; i++) {
+          const wx = e[0] * position.getX(i) + e[4] * position.getY(i) + e[8] * position.getZ(i) + e[12];
+          const wy = e[1] * position.getX(i) + e[5] * position.getY(i) + e[9] * position.getZ(i) + e[13];
+          const wz = e[2] * position.getX(i) + e[6] * position.getY(i) + e[10] * position.getZ(i) + e[14];
+          const tCoord = wx * T.x + wy * T.y + wz * T.z;
+          if (Math.abs(tCoord - tPos) <= tWindow) {
+            const nCoord = wx * N.x + wy * N.y + wz * N.z;
+            if (nCoord > maxN) maxN = nCoord;
+          }
+        }
+      }
+      sweepPos.addScaledVector(N, maxN - sweepPos.dot(N) + 0.03 * W);
+    }
 
     // --- Circular Fones scrub at ORBIT_HZ in the (T, B) plane, zero N ---
     const ORBIT_HZ = 1.05;
@@ -893,10 +924,9 @@ export class MouthView implements MouthViewPort {
       .addScaledVector(T, radiusT * Math.cos(omega * t))
       .addScaledVector(B, radiusB * Math.sin(omega * t));
 
-    // Brush head centre: sweep target + small N clearance + Fones orbit (T,B only).
-    const anchor = sweepPos.clone()
-      .addScaledVector(N, 0.03 * W)
-      .add(orbitOffset);
+    // Brush head centre: enamel-enveloped polyline + Fones orbit (T,B only).
+    // (N clearance was already applied above to sweepPos.)
+    const anchor = sweepPos.clone().add(orbitOffset);
 
     this.toothbrush.position.copy(anchor);
 
@@ -1179,4 +1209,39 @@ export class MouthView implements MouthViewPort {
       y: (pts[0].y + pts[1].y) / 2,
     };
   }
+}
+
+/**
+ * Sample a point on an arc-length-parameterized polyline through `points`.
+ * u = 0 returns points[0], u = 1 returns points[last].
+ * Exported for unit testing.
+ */
+export function sampleArcLengthPolyline(points: THREE.Vector3[], u: number): THREE.Vector3 {
+  if (points.length === 0) return new THREE.Vector3();
+  if (points.length === 1) return points[0].clone();
+
+  // Compute segment lengths and cumulative distances.
+  const segments: number[] = [];
+  let totalLength = 0;
+  for (let i = 1; i < points.length; i++) {
+    const len = points[i].distanceTo(points[i - 1]);
+    segments.push(len);
+    totalLength += len;
+  }
+
+  if (totalLength < 1e-10) return points[0].clone();
+
+  const targetDist = Math.max(0, Math.min(1, u)) * totalLength;
+  let accDist = 0;
+
+  for (let i = 0; i < segments.length; i++) {
+    const segEnd = accDist + segments[i];
+    if (targetDist <= segEnd || i === segments.length - 1) {
+      const segT = segments[i] > 1e-10 ? (targetDist - accDist) / segments[i] : 0;
+      return new THREE.Vector3().lerpVectors(points[i], points[i + 1], segT);
+    }
+    accDist = segEnd;
+  }
+
+  return points[points.length - 1].clone();
 }
