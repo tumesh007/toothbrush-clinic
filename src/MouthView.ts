@@ -640,150 +640,58 @@ export class MouthView implements MouthViewPort {
   // the currently active teeth. Can be replaced with a real GLB model later.
   // ---------------------------------------------------------------------------
   private buildToothbrush(): void {
-    // All dimensions below are expressed in units of W (the single-tooth width
-    // measured from the loaded GLB). The group is scaled by W once the model
-    // has loaded, so the toothbrush stays mathematically proportional to the
-    // teeth regardless of the model's unit scale.
-    //
-    // Local frame of the toothbrush group:
-    //   local Z  - head long axis (along the dental arch when placed)
-    //   local X  - head width (vertical along tooth height for outside/inside)
-    //   local Y  - head thickness; plate occupies y in [0, plateThick]
-    //              y = 0 is the inner face where bristles emerge,
-    //              y = plateThick is the back face where the neck attaches.
-    // Bristles are modelled along local -Y (from the inner face toward the
-    // enamel). At placement, local -Y maps to -N so bristles point into enamel.
     const W = 1;
-
     const group = new THREE.Group();
-
+    this.toothbrush = group;
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3ba8e6, roughness: 0.35, metalness: 0.05 });
     const plateMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.35, metalness: 0.05 });
     const gripMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.50, metalness: 0.0 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
-    const aquaMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.55 });
-
-    // ---- Head backing plate: compact rounded stadium/oval ----
-    // length 1.60W x width 0.65W x thickness 0.22W
-    const plateLen = 1.60 * W;
-    const plateWid = 0.65 * W;
-    const plateThick = 0.22 * W;
-    const plateHalfLen = plateLen / 2;
-    const plateRx = plateWid / 2; // end radius of the stadium
-    const plateShape = new THREE.Shape();
-    const zc = plateHalfLen - plateRx; // centre of the end caps
-    plateShape.moveTo(-plateRx, -zc);
-    plateShape.lineTo(-plateRx, zc);
-    plateShape.absarc(0, zc, plateRx, Math.PI, 0, true);
-    plateShape.lineTo(plateRx, -zc);
-    plateShape.absarc(0, -zc, plateRx, 0, Math.PI, true);
-    plateShape.closePath();
-
-    const plate = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(plateShape, { depth: plateThick, bevelEnabled: false }),
-      plateMat,
-    );
-    // ExtrudeGeometry extrudes along local Z; rotate so thickness runs along
-    // local Y, inner face at y = 0 and back face at y = plateThick.
-    plate.rotation.x = -Math.PI / 2;
-    plate.position.y = 0;
-    group.add(plate);
-
-    // ---- Bristle tufts: 3 x 5 distinct cylindrical tufts, protruding 0.42W
-    // from the inner face of the head (local -Y direction) ----
-    const bristleLen = 0.42 * W;
-    const bristleBaseR = 0.035 * W;
-    const bristleTipR = 0.010 * W;
-    const bristleGeo = new THREE.CylinderGeometry(bristleBaseR, bristleTipR, bristleLen, 8);
-    bristleGeo.translate(0, -bristleLen / 2, 0); // local y in [-bristleLen, 0], base at inner face
-
-    const rows = 5;
-    const cols = 3;
-    const rowPad = 0.20 * W;
-    const colPad = 0.20 * W;
-    const rowStart = -plateHalfLen + rowPad;
-    const rowStep = (plateLen - 2 * rowPad) / (rows - 1);
-    const colStart = -plateWid / 2 + colPad;
-    const colStep = plateWid - 2 * colPad;
-
-    const whiteInstances: { x: number; z: number }[] = [];
-    const aquaInstances: { x: number; z: number }[] = [];
-    for (let r = 0; r < rows; r++) {
-      const z = rowStart + r * rowStep;
-      for (let c = 0; c < cols; c++) {
-        const x = colStart + c * colStep;
-        (c === 1 ? aquaInstances : whiteInstances).push({ x, z });
+    const bristleLen = 0.40 * W;
+    const headLen = 1.55 * W;
+    const headWid = 0.62 * W;
+    const headThick = 0.20 * W;
+    const tuftGeo = new THREE.CylinderGeometry(0.04*W, 0.012*W, bristleLen, 8);
+    tuftGeo.rotateX(Math.PI/2);
+    const allTufts=[];
+    for (let ix=0; ix<6; ix++){
+      const x = -headLen*0.34 + (headLen*0.68)*(ix/5);
+      for (let iy=0; iy<3; iy++){
+        const y = -headWid*0.26 + (headWid*0.52)*(iy/2);
+        allTufts.push({x,y});
       }
     }
-
-    const makeInstanced = (mat: THREE.MeshStandardMaterial, instances: { x: number; z: number }[]) => {
-      const mesh = new THREE.InstancedMesh(bristleGeo, mat, instances.length);
-      const dummy = new THREE.Object3D();
-      instances.forEach((inst, i) => {
-        dummy.position.set(inst.x, 0, inst.z); // tuft base on the inner face y = 0
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.castShadow = true;
-      group.add(mesh);
-      return mesh;
-    };
-    makeInstanced(whiteMat, whiteInstances);
-    makeInstanced(aquaMat, aquaInstances);
-
-    // ---- Slim neck: diameter 0.20W, attached to the proximal (rear, narrow)
-    // end of the oval head, inline with the head long axis, ~10 deg ergonomic
-    // bend toward +Y (back of the head, away from the teeth) ----
-    const neckLen = 1.5 * W;
-    const neckRadius = 0.10 * W; // diameter 0.20W
-    const neckBend = THREE.MathUtils.degToRad(10);
-    // Aim the neck along -Z (behind the head) with a +Y tilt so it never
-    // overlaps the active teeth or blocks the user's view.
-    const neckAim = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(1, 0, 0), neckBend);
-    const neck = new THREE.Mesh(
-      new THREE.CylinderGeometry(neckRadius, neckRadius, neckLen, 12),
-      bodyMat,
-    );
-    // CylinderGeometry's axis is local Y; rotate about X so local Y -> neckAim.
-    neck.rotation.x = -neckBend;
-    const neckBase = new THREE.Vector3(0, plateThick, -plateHalfLen); // back face, proximal end
-    neck.position.copy(neckBase).addScaledVector(neckAim, neckLen / 2);
-    neck.updateMatrixWorld();
-    group.add(neck);
-    const neckEnd = neckBase.clone().addScaledVector(neckAim, neckLen);
-
-    // ---- Slim handle: thickness (diameter) 0.35W ----
-    // Built as a single segment overlapping the neck axially; radii differ so
-    // no coplanar faces exist between neck and handle.
-    const handleLen = 3.5 * W;
-    const handleRadius = 0.175 * W; // diameter 0.35W
-    const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(handleRadius, handleRadius, handleLen, 14),
-      bodyMat,
-    );
-    handle.rotation.x = -neckBend;
-    const handleOverlap = 0.12 * W; // axial overlap, different radius -> no coplanar faces
-    handle.position.copy(neckEnd).addScaledVector(neckAim, handleLen / 2 - handleOverlap);
-    handle.updateMatrixWorld();
-    group.add(handle);
-    const handleEnd = neckEnd.clone().addScaledVector(neckAim, handleLen - handleOverlap);
-
-    // ---- Grip sleeve: radius strictly outward (handleRadius + 0.025W),
-    // beveled tapered end, axially overlapping the handle end ----
-    const gripLen = 1.2 * W;
-    const gripRadius = handleRadius + 0.025 * W; // 0.20W, strictly outward
-    const grip = new THREE.Mesh(
-      new THREE.CylinderGeometry(gripRadius, gripRadius * 0.82, gripLen, 12),
-      gripMat,
-    );
-    grip.rotation.x = -neckBend;
-    const gripOverlap = 0.18 * W;
-    grip.position.copy(handleEnd).addScaledVector(neckAim, gripLen / 2 - gripOverlap);
-    grip.updateMatrixWorld();
-    group.add(grip);
-
-    // ---- Foam bubbles drawn at the bristle contact point ----
+    const tuftMesh = new THREE.InstancedMesh(tuftGeo, bodyMat, allTufts.length);
+    const dummy = new THREE.Object3D();
+    allTufts.forEach((t,i)=>{
+      dummy.position.set(t.x, t.y, bristleLen/2);
+      dummy.updateMatrix();
+      tuftMesh.setMatrixAt(i,dummy.matrix);
+    });
+    tuftMesh.instanceMatrix.needsUpdate=true;
+    group.add(tuftMesh);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(headLen, headWid, headThick), plateMat);
+    const zHeadCenter = bristleLen + headThick/2;
+    plate.position.set(0,0, bristleLen - 0.02*W + headThick/2);
+    group.add(plate);
+    const handlePivot = new THREE.Group();
+    handlePivot.position.set(headLen*0.42, 0, zHeadCenter);
+    handlePivot.rotation.y = -0.14;
+    group.add(handlePivot);
+    const latheAxisGroup = new THREE.Group();
+    latheAxisGroup.rotation.z = -Math.PI/2;
+    latheAxisGroup.scale.set(1.0,1.0,0.72);
+    handlePivot.add(latheAxisGroup);
+    const y1=1.8*W, y2=4.2*W, y3=5.4*W;
+    const n=8;
+    const seg1Pts=[];
+    for(let i=0;i<=n;i++){const frac=i/n; seg1Pts.push(new THREE.Vector2(0.10*W+(0.18*W-0.10*W)*frac, frac*y1));}
+    latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg1Pts,16), bodyMat));
+    const seg2Pts=[];
+    for(let i=0;i<=n;i++){const frac=i/n; seg2Pts.push(new THREE.Vector2(0.18*W+(0.20*W-0.18*W)*Math.sin(frac*Math.PI), y1+frac*(y2-y1)));}
+    latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg2Pts,16), gripMat));
+    const seg3Pts=[];
+    for(let i=0;i<=n;i++){const frac=i/n; seg3Pts.push(new THREE.Vector2(0.18*W*(1-frac), y2+frac*(y3-y2)));}
+    latheAxisGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seg3Pts,16), bodyMat));
     for (let i = 0; i < 4; i++) {
       const bubble = new THREE.Mesh(
         new THREE.SphereGeometry(0.04 * W, 8, 8),
@@ -793,10 +701,9 @@ export class MouthView implements MouthViewPort {
       this.scene.add(bubble);
       this.foamBubbles.push(bubble);
     }
-
-    group.visible = false;
+    group.visible=false;
     this.scene.add(group);
-    this.toothbrush = group;
+    console.log('W',W,'y1',y1,'y2',y2,'y3',y3);
   }
 
   private updateResetButtonVisibility(): void {
@@ -985,24 +892,19 @@ export class MouthView implements MouthViewPort {
     // Outermost enamel point along the surface normal at this sweep point.
     const P_enamel = this.supportPointAlong(frame.meshes, N);
 
-    const bristleLen = 0.42 * W;
-    const headHalfThick = 0.11 * W; // plateThick / 2
-    const clearance = 0.03 * W;
+    const rT = 0.25 * W;
+    const rB = 0.20 * W;
+    const orbitOffset2 = new THREE.Vector3()
+      .addScaledVector(T, rT * Math.cos(omega * t))
+      .addScaledVector(B, rB * Math.sin(omega * t));
 
-    // Brush head centre on the +N side of the enamel. Bristle tips land at
-    // P_enamel + N * clearance + orbitOffset, i.e. visibly kissing the enamel
-    // while plate, neck, handle and grip stay 100% on the +N side.
     const anchor = P_enamel.clone()
-      .addScaledVector(N, bristleLen + headHalfThick + clearance)
-      .add(orbitOffset);
+      .addScaledVector(N, 0.03 * W)
+      .add(orbitOffset2);
 
-    // Local head centre sits at y = +headHalfThick (plate spans [0, plateThick]).
-    this.toothbrush.position.copy(anchor).addScaledVector(N, -headHalfThick);
+    this.toothbrush.position.copy(anchor);
 
-    // Right-handed local->world basis: local X -> B, local Y -> N, local Z -> T
-    // (B x N = T). Bristles (local -Y) therefore point along -N (into enamel)
-    // and the head long axis (local Z) runs along T (along the arch).
-    const basis = new THREE.Matrix4().makeBasis(B, N, T);
+    const basis = new THREE.Matrix4().makeBasis(T, B, N);
     this.toothbrush.quaternion.setFromRotationMatrix(basis);
 
     this.toothbrush.visible = true;
