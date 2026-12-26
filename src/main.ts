@@ -13,7 +13,6 @@ import {
   formatRemainingSeconds,
 } from './protocol/countdown';
 
-const USER_NAME = 'Tushar';
 const COUNTDOWN_RING_R = 20;
 const COUNTDOWN_CIRCUMFERENCE = 2 * Math.PI * COUNTDOWN_RING_R;
 
@@ -349,7 +348,6 @@ async function init() {
       <div class="ui-screen brushing-screen" data-mode="${mode}">
         <div class="brush-topbar">
           <div class="brand"><span aria-hidden="true">🦷</span> Toothbrush Clinic</div>
-          <div class="user"><span class="avatar" aria-hidden="true">T</span><span>${USER_NAME}</span></div>
         </div>
 
         <div class="position-chip" title="${zoneInstruction}">
