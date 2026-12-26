@@ -533,25 +533,38 @@ export class MouthView implements MouthViewPort {
   private buildToothbrush(): void {
     const group = new THREE.Group();
 
+    // Colorful ergonomic handle (rounded, tapered)
     const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.07, 1.4, 8),
-      new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.2 })
+      new THREE.CapsuleGeometry(0.05, 0.7, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0x4f8cff, roughness: 0.35, metalness: 0.05 })
     );
-    handle.position.y = -0.85;
-    handle.rotation.x = Math.PI / 6;
+    handle.position.y = -0.42;
+    handle.rotation.x = Math.PI / 8;
     group.add(handle);
 
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 0.42, 0.11),
-      new THREE.MeshStandardMaterial({ color: 0xffffff })
+    // Angled neck
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.04, 0.22, 12),
+      new THREE.MeshStandardMaterial({ color: 0x4f8cff, roughness: 0.35 })
     );
-    head.position.y = 0.03;
+    neck.position.set(0, -0.05, 0);
+    neck.rotation.x = Math.PI / 10;
+    group.add(neck);
+
+    // Compact oval brush head
+    const head = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.06, 0.18, 8, 16),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 })
+    );
+    head.position.set(0, 0.12, 0);
+    head.rotation.z = Math.PI / 2;
     group.add(head);
 
-    const bristleMat = new THREE.MeshStandardMaterial({ color: 0x00e676 });
+    // Bristle tufts
+    const bristleMat = new THREE.MeshStandardMaterial({ color: 0x90caf9, roughness: 0.6 });
     for (let i = 0; i < 5; i++) {
-      const bristle = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.07, 0.09), bristleMat);
-      bristle.position.set(-0.05 + i * 0.025, 0.27, 0.06);
+      const bristle = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.06, 6, 8), bristleMat);
+      bristle.position.set(-0.06 + i * 0.03, 0.18, 0.05);
       group.add(bristle);
     }
 
