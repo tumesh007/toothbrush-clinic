@@ -3,7 +3,13 @@ import confetti from 'canvas-confetti';
 import { SessionStateMachine } from './protocol/StateMachine';
 import { BrushingController } from './BrushingController';
 import { LocalStorageSettingsStore, WebVoicePort, WebSoundPort, WebHapticPort, WebKeepAwakePort } from './adapters';
-import { createAutoProtocol } from './protocol/allocation';
+import {
+  RINSE_DURATION_OPTIONS,
+  RINSE_INTERVAL_OPTIONS,
+  RinseDurationSec,
+  RinseIntervalSec,
+} from './ports';
+import { createAutoProtocol, countRinseBreaks } from './protocol/allocation';
 import { SessionData } from './protocol/StateMachine';
 import { ZONES_12, ZONES_8, CHEWING_ZONES } from './protocol/zones';
 import {
@@ -116,6 +122,87 @@ async function init() {
     return settings.chewing ? settings.zoneMode + 4 : settings.zoneMode;
   }
 
+  function rinseIntervalLabel(seconds: RinseIntervalSec): string {
+    return seconds === 60 ? '1 min' : seconds === 90 ? '1.5 min' : '2 min';
+  }
+
+  function rinseDurationLabel(seconds: RinseDurationSec): string {
+    return seconds === 0 ? 'Off' : `${seconds}s`;
+  }
+
+  function rinseHomeText(): string {
+    if (settings.rinseDurationSec === 0) return '';
+    const count = countRinseBreaks(
+      settings.duration,
+      settings.zoneMode,
+      settings.chewing,
+      settings.rinseDurationSec,
+      settings.rinseIntervalSec,
+    );
+    if (count === 0) {
+      // Preserve the old home-screen silence for the shipped 10s/1min default
+      // when a full interval does not fit in the session.
+      if (settings.rinseDurationSec === 10 && settings.rinseIntervalSec === 60) return '';
+      return ` &middot; ${settings.rinseDurationSec}s rinse every ${rinseIntervalLabel(settings.rinseIntervalSec)} (no break fits)`;
+    }
+    const cadence = settings.rinseIntervalSec === 60
+      ? 'after each minute'
+      : `every ${rinseIntervalLabel(settings.rinseIntervalSec)}`;
+    return ` &middot; ${settings.rinseDurationSec}s rinse break ${cadence} (${count})`;
+  }
+
+  const rinseDurationOptions = RINSE_DURATION_OPTIONS.map((value) => ({
+    value,
+    label: rinseDurationLabel(value),
+  }));
+  const rinseIntervalOptions = RINSE_INTERVAL_OPTIONS.map((value) => ({
+    value,
+    label: rinseIntervalLabel(value),
+  }));
+
+  function segmentedRinseOptions(
+    name: string,
+    options: readonly { value: number; label: string }[],
+    selected: number,
+    disabled: boolean,
+    groupLabel: string,
+  ): string {
+    return `
+      <div role="radiogroup" aria-label="${groupLabel}" aria-disabled="${disabled}" id="${name}-group" style="display:flex; flex-wrap:wrap; gap:8px; ${disabled ? 'opacity:0.45; filter:grayscale(1); pointer-events:none;' : ''}">
+        ${options.map((option) => {
+          const isSelected = option.value === selected;
+          return `
+            <label style="flex:1 1 auto; min-width:74px; box-sizing:border-box; display:flex; align-items:center; justify-content:center; gap:8px; padding:11px 10px; border:2px solid ${isSelected ? '#007bff' : '#ccc'}; border-radius:10px; background:${isSelected ? '#eaf2ff' : 'white'}; color:${disabled ? '#9ca3af' : '#111827'}; font-size:14px; font-weight:600; cursor:${disabled ? 'not-allowed' : 'pointer'};">
+              <input type="radio" name="${name}" value="${option.value}" ${isSelected ? 'checked' : ''} ${disabled ? 'disabled' : ''} style="margin:0; accent-color:#007bff;">
+              ${option.label}
+            </label>`;
+        }).join('')}
+      </div>`;
+  }
+
+  function syncRinseIntervalState(): void {
+    const durationInput = document.querySelector('input[name="rinse-duration"]:checked') as HTMLInputElement | null;
+    const intervalInput = document.querySelector('input[name="rinse-interval"]:checked') as HTMLInputElement | null;
+    const off = durationInput?.value === '0';
+    const group = document.getElementById('rinse-interval-group') as HTMLElement | null;
+    if (!group) return;
+
+    group.querySelectorAll('input[name="rinse-interval"]').forEach((input) => {
+      (input as HTMLInputElement).disabled = off;
+    });
+    group.style.opacity = off ? '0.45' : '1';
+    group.style.filter = off ? 'grayscale(1)' : 'none';
+    group.style.pointerEvents = off ? 'none' : 'auto';
+    group.setAttribute('aria-disabled', String(off));
+
+    const status = document.getElementById('rinse-status');
+    if (status) {
+      status.textContent = off
+        ? 'Rinse breaks are off. No rinse breaks will be inserted.'
+        : `${Number(durationInput?.value ?? 10)}s rinse every ${rinseIntervalLabel((intervalInput ? Number(intervalInput.value) : 60) as RinseIntervalSec)}.`;
+    }
+  }
+
   function countdownOffset(data: SessionData): number {
     return COUNTDOWN_CIRCUMFERENCE * (1 - getCountdownFraction(data));
   }
@@ -190,12 +277,11 @@ async function init() {
 
     const mins  = Math.floor(settings.duration / 60);
     const sects = sectionCount();
-    const breaks = Math.floor((settings.duration - 1) / 60);
 
     renderUI(`
       <div class="ui-screen" style="background:white; display:flex; flex-direction:column; align-items:center; justify-content:center; font-family:sans-serif; pointer-events:auto;">
         <h1 style="margin-bottom:4px;">&#129463; Toothbrush Clinic</h1>
-        <p style="color:#555; margin:4px 0 20px;">${mins} min &middot; ${sects} sections${settings.chewing ? ' &middot; chewing surfaces' : ''}${breaks > 0 ? ` &middot; 10s rinse break after each minute (${breaks})` : ''}</p>
+        <p style="color:#555; margin:4px 0 20px;">${mins} min &middot; ${sects} sections${settings.chewing ? ' &middot; chewing surfaces' : ''}${rinseHomeText()}</p>
         <button id="btn-start" style="padding:16px 40px; font-size:22px; margin:8px; border-radius:10px; border:none; background:#007bff; color:white; width:80%;">Start Brushing</button>
         <button id="btn-settings" style="padding:14px 40px; font-size:18px; margin:8px; border-radius:10px; border:1px solid #ccc; background:white; width:80%;">&#9881; Settings</button>
       </div>
@@ -251,6 +337,13 @@ async function init() {
           <label style="display:flex; align-items:center; padding:10px; margin:4px 0; border:2px solid ${settings.zoneMode===8?'#007bff':'#ccc'}; border-radius:8px; cursor:pointer;">
             <input type="radio" name="zones" value="8" ${settings.zoneMode===8?'checked':''} style="margin-right:10px;"> 8 sections
           </label>
+          <p style="font-weight:bold; margin:16px 0 6px;">Rinse break</p>
+          <p style="margin:0 0 8px; font-size:12px; color:#666;">Pause brushing to spit and rinse. Choose the rinse length and how often it happens.</p>
+          <p style="font-weight:bold; margin:12px 0 6px; font-size:13px;">Rinse duration</p>
+          ${segmentedRinseOptions('rinse-duration', rinseDurationOptions, settings.rinseDurationSec, false, 'Rinse duration')}
+          <p style="font-weight:bold; margin:16px 0 6px; font-size:13px;">Rinse interval</p>
+          ${segmentedRinseOptions('rinse-interval', rinseIntervalOptions, settings.rinseIntervalSec, settings.rinseDurationSec === 0, 'Rinse interval')}
+          <p id="rinse-status" style="margin:8px 0 0; font-size:12px; color:#555;">${settings.rinseDurationSec === 0 ? 'Rinse breaks are off. No rinse breaks will be inserted.' : `${settings.rinseDurationSec}s rinse every ${rinseIntervalLabel(settings.rinseIntervalSec)}.`}</p>
           <p style="font-weight:bold; margin:16px 0 6px;">Mouth view</p>
           <label style="display:block; padding:8px 0;"><input type="radio" name="camera-mode" value="auto" ${settings.cameraMode==='auto'?'checked':''}> Follow brushing zones</label>
           <label style="display:block; padding:8px 0;"><input type="radio" name="camera-mode" value="manual" ${settings.cameraMode==='manual'?'checked':''}> Manual camera controls</label>
@@ -275,6 +368,11 @@ async function init() {
       </div>
     `);
 
+    document.querySelectorAll('input[name="rinse-duration"]').forEach((input) => {
+      input.addEventListener('change', syncRinseIntervalState);
+    });
+    syncRinseIntervalState();
+
     document.getElementById('btn-save')!.onclick = async () => {
       const durationEl = document.querySelector('input[name="duration"]:checked') as HTMLInputElement;
       const zonesEl   = document.querySelector('input[name="zones"]:checked')    as HTMLInputElement;
@@ -282,6 +380,14 @@ async function init() {
       settings.duration  = durationEl ? parseInt(durationEl.value) : settings.duration;
       settings.zoneMode  = zonesEl    ? parseInt(zonesEl.value) as 8|12 : settings.zoneMode;
       settings.getReadyDelaySeconds = delayEl ? parseInt(delayEl.value) : settings.getReadyDelaySeconds;
+      const rinseDurationEl = document.querySelector('input[name="rinse-duration"]:checked') as HTMLInputElement | null;
+      const rinseIntervalEl = document.querySelector('input[name="rinse-interval"]:checked') as HTMLInputElement | null;
+      settings.rinseDurationSec = rinseDurationEl
+        ? parseInt(rinseDurationEl.value, 10) as RinseDurationSec
+        : settings.rinseDurationSec;
+      settings.rinseIntervalSec = rinseIntervalEl
+        ? parseInt(rinseIntervalEl.value, 10) as RinseIntervalSec
+        : settings.rinseIntervalSec;
       const cameraEl = document.querySelector('input[name="camera-mode"]:checked') as HTMLInputElement;
       settings.cameraMode = cameraEl ? cameraEl.value as 'auto'|'manual' : settings.cameraMode;
       settings.reducedAnimation = (document.getElementById('chk-reduced-motion') as HTMLInputElement).checked;
@@ -303,7 +409,13 @@ async function init() {
     mouthViewContainer.style.visibility = 'visible';
     renderUI('');
 
-    const pRes = createAutoProtocol(settings.duration, settings.zoneMode, settings.chewing);
+    const pRes = createAutoProtocol(
+      settings.duration,
+      settings.zoneMode,
+      settings.chewing,
+      settings.rinseDurationSec,
+      settings.rinseIntervalSec,
+    );
     if (!pRes.ok) { alert("Error creating protocol: " + pRes.code); showHome(); return; }
 
     controller = new BrushingController(

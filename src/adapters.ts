@@ -1,4 +1,4 @@
-import { Settings, SettingsStore, VoicePort, SoundPort, HapticPort, KeepAwakePort } from './ports';
+import { Settings, SettingsStore, VoicePort, SoundPort, HapticPort, KeepAwakePort, sanitizeRinseSettings } from './ports';
 import { Capacitor } from '@capacitor/core';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 
@@ -14,6 +14,8 @@ export class LocalStorageSettingsStore implements SettingsStore {
     cameraMode: 'auto',
     reducedAnimation: false,
     getReadyDelaySeconds: 30,
+    rinseDurationSec: 10,
+    rinseIntervalSec: 60,
     testingMode: false,
   };
 
@@ -21,7 +23,9 @@ export class LocalStorageSettingsStore implements SettingsStore {
     const data = localStorage.getItem('clinic_settings');
     if (data) {
       try {
-        return { ...this.defaultSettings, ...JSON.parse(data) };
+        const parsed = JSON.parse(data);
+        const merged = { ...this.defaultSettings, ...parsed };
+        return { ...merged, ...sanitizeRinseSettings(merged) };
       } catch (e) {
         return { ...this.defaultSettings };
       }
