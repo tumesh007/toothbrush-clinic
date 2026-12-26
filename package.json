@@ -8,6 +8,7 @@
     "test:e2e": "playwright test",
     "dev": "vite",
     "build": "vite build",
+    "build:mobile": "CAPACITOR_BUILD=true vite build",
     "preview": "vite preview"
   },
   "keywords": [],
