@@ -68,6 +68,28 @@ export class BrushingController {
     }
     return res;
   }
+
+  /**
+   * Testing-mode skip: cancels any in-flight voice cue, then advances to the
+   * next section through the state machine's canonical section-advance path
+   * (ZoneEnded -> TransitionStarted -> next ZoneStarted), so voice cues,
+   * highlights, brush target and camera transitions behave exactly as in a
+   * non-testing session. The next section starts at real-now with its full
+   * duration, so the countdown timer resets cleanly. On the final brushing
+   * section the machine reaches COMPLETED and the normal completion state
+   * follows.
+   */
+  async skipSection(): Promise<CommandResult> {
+    // Cancel any in-flight voice / Web Speech cue before the next cue starts.
+    this.voice.stop();
+
+    const res = this.sm.skipSection(performance.now());
+    if (!res.ok) return res;
+
+    this.processEvents(this.sm.getEvents());
+    this.notifyUI();
+    return { ok: true };
+  }
   
   private startLoop() {
     this.stopLoop();

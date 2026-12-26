@@ -155,6 +155,14 @@ export class MouthView implements MouthViewPort {
   // Animated toothbrush (procedural; can be swapped for a real GLB later)
   private toothbrush: THREE.Group | null = null;
 
+  // Single-tooth width measured from the loaded GLB (front central incisor,
+  // x-axis). Everything on the toothbrush is locked to multiples of this W.
+  private toothbrushW = 0.848;
+
+  // Foam bubbles drawn at the bristle contact point so the circular scrub
+  // reads from arm's length.
+  private foamBubbles: THREE.Mesh[] = [];
+
   // Coverage-based circular brushing path. The path spans the active zone's
   // world-space bounding box and adds a small circular loop so the motion reads
   // as circular brushing rather than a single-point orbit.
@@ -492,36 +500,42 @@ export class MouthView implements MouthViewPort {
 
   // ---------------------------------------------------------------------------
   // Internal: reset button overlay
+  //
+  // The button is created here but placed by the UI layer (main.ts) beside the
+  // brushing topbar, so it can never collide with the bottom HUD controls on
+  // narrow mobile viewports.
   // ---------------------------------------------------------------------------
   private buildResetButton(): void {
     const btn = document.createElement('button');
     btn.id    = 'mouth-reset-view';
-    btn.textContent = '⟳ Reset View';
+    btn.textContent = '⟳ Reset';
     Object.assign(btn.style, {
-      position:    'absolute',
-      bottom:      '12px',
-      right:       '12px',
-      zIndex:      '20',
-      padding:     '7px 13px',
-      fontSize:    '13px',
-      fontFamily:  'sans-serif',
-      background:  'rgba(0,0,0,0.55)',
-      color:       '#fff',
-      border:      '1px solid rgba(255,255,255,0.35)',
-      borderRadius:'6px',
-      cursor:      'pointer',
-      display:     'none',
-      // Must be separately tappable — pointerEvents set to auto explicitly
+      zIndex:        '30',
+      padding:       '5px 11px',
+      fontSize:      '12px',
+      fontWeight:    '600',
+      fontFamily:    'sans-serif',
+      background:    'rgba(0,0,0,0.5)',
+      color:         '#fff',
+      border:        '1px solid rgba(255,255,255,0.4)',
+      borderRadius:  '8px',
+      cursor:        'pointer',
+      display:       'none',
       pointerEvents: 'auto',
-      touchAction: 'manipulation',
+      touchAction:   'manipulation',
+      // Flex child inside .brush-topbar — z-index works on flex items.
     });
     btn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();   // prevent canvas from capturing this as a pan/zoom gesture
       e.preventDefault();
       this.resetCamera();
     });
-    this.container.appendChild(btn);
     this.resetBtn = btn;
+  }
+
+  /** Returns the reset button so the UI layer can place it beside the topbar. */
+  getResetButton(): HTMLButtonElement {
+    return this.resetBtn!;
   }
 
   // ---------------------------------------------------------------------------
@@ -531,41 +545,132 @@ export class MouthView implements MouthViewPort {
   // the currently active teeth. Can be replaced with a real GLB model later.
   // ---------------------------------------------------------------------------
   private buildToothbrush(): void {
+    // All dimensions below are expressed in units of W (the single-tooth width
+    // measured from the loaded GLB). The group is scaled by W once the model
+    // has loaded, so the toothbrush stays mathematically proportional to the
+    // teeth regardless of the model's unit scale.
+    const W = 1;
+
     const group = new THREE.Group();
 
-    // Colorful ergonomic handle (rounded, tapered)
-    const handle = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.05, 0.7, 8, 16),
-      new THREE.MeshStandardMaterial({ color: 0x4f8cff, roughness: 0.35, metalness: 0.05 })
-    );
-    handle.position.y = -0.42;
-    handle.rotation.x = Math.PI / 8;
-    group.add(handle);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3ba8e6, roughness: 0.35, metalness: 0.05 });
+    const plateMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.35, metalness: 0.05 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.50, metalness: 0.0 });
 
-    // Angled neck
-    const neck = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.04, 0.22, 12),
-      new THREE.MeshStandardMaterial({ color: 0x4f8cff, roughness: 0.35 })
+    // ---- Head backing plate: rounded stadium/oval, 2.2W x 0.95W x 0.32W ----
+    const plateThickness = 0.32 * W;
+    const plateHalfLen = 1.10 * W;     // length 2.2W
+    const plateRx = 0.475 * W;         // width 0.95W
+    const plateShape = new THREE.Shape();
+    const zcTop = plateHalfLen - plateRx;
+    const zcBot = -plateHalfLen + plateRx;
+    plateShape.moveTo(-plateRx, zcBot);
+    plateShape.lineTo(-plateRx, zcTop);
+    plateShape.absarc(0, zcTop, plateRx, Math.PI, 0, true);
+    plateShape.lineTo(plateRx, zcBot);
+    plateShape.absarc(0, zcBot, plateRx, 0, Math.PI, true);
+    plateShape.closePath();
+
+    const plate = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(plateShape, { depth: plateThickness, bevelEnabled: false }),
+      plateMat,
     );
-    neck.position.set(0, -0.05, 0);
-    neck.rotation.x = Math.PI / 10;
+    plate.rotation.x = -Math.PI / 2;          // extrude axis -> world +Y
+    plate.position.y = -plateThickness / 2;   // centre the plate on the group origin
+    group.add(plate);
+
+    // ---- Bristle tufts: 3 x 6 = 18 individual tufts, protruding 0.65W ----
+    const bristleHeight = 0.65 * W;
+    const bristleBaseR = 0.055 * W;
+    const bristleTipR = 0.015 * W;
+    const bristleGeo = new THREE.CylinderGeometry(bristleBaseR, bristleTipR, bristleHeight, 8);
+    bristleGeo.translate(0, bristleHeight / 2, 0); // local y=0 = tuft base at plate face
+
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
+    const aquaMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.55 });
+
+    const rows = 6;
+    const cols = 3;
+    const rowStart = -plateHalfLen + (2 * plateHalfLen) / (rows + 1) / 2;
+    const rowStep = (2 * plateHalfLen) / (rows + 1);
+    const colStart = -plateRx + (2 * plateRx) / (cols + 1) / 2;
+    const colStep = (2 * plateRx) / (cols + 1);
+
+    const whiteInstances: { x: number; z: number }[] = [];
+    const aquaInstances: { x: number; z: number }[] = [];
+    for (let r = 0; r < rows; r++) {
+      const z = rowStart + r * rowStep;
+      for (let c = 0; c < cols; c++) {
+        const x = colStart + c * colStep;
+        (c === 1 ? aquaInstances : whiteInstances).push({ x, z });
+      }
+    }
+
+    const makeInstanced = (mat: THREE.MeshStandardMaterial, instances: { x: number; z: number }[]) => {
+      const mesh = new THREE.InstancedMesh(bristleGeo, mat, instances.length);
+      const dummy = new THREE.Object3D();
+      instances.forEach((inst, i) => {
+        dummy.position.set(inst.x, plateThickness / 2, inst.z);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
+    makeInstanced(whiteMat, whiteInstances);
+    makeInstanced(aquaMat, aquaInstances);
+
+    // ---- Angled ergonomic neck: length 2.0W, ~12 deg backward bend ----
+    const neckLen = 2.0 * W;
+    // Negative bend (about X) angles the handle toward +Z, i.e. toward the
+    // camera and away from the teeth, so it clears the gums/lips visually.
+    const neckBend = -THREE.MathUtils.degToRad(12);
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.15 * W, 0.10 * W, neckLen, 12),
+      bodyMat,
+    );
+    const bendDir = new THREE.Vector3(0, -1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), neckBend);
+    const plateBottom = new THREE.Vector3(0, -plateThickness / 2, 0);
+    neck.position.copy(plateBottom).add(bendDir.clone().multiplyScalar(neckLen / 2));
+    neck.rotation.x = neckBend;
+    group.add(neck);
+    const neckBottom = plateBottom.clone().add(bendDir.clone().multiplyScalar(neckLen));
     group.add(neck);
 
-    // Compact oval brush head
-    const head = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.06, 0.18, 8, 16),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 })
+    // ---- Contoured kids' handle: length 6.5W, wider thumb-pad end, grip insert ----
+    const handleLen = 6.5 * W;
+    const handle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.30 * W, 0.23 * W, handleLen, 14),
+      bodyMat,
     );
-    head.position.set(0, 0.12, 0);
-    head.rotation.z = Math.PI / 2;
-    group.add(head);
+    handle.rotation.x = neckBend;
+    handle.position.copy(neckBottom).add(bendDir.clone().multiplyScalar(handleLen / 2));
+    handle.scale.set(1, 1, 0.82); // softly flattened ergonomic grip
+    handle.updateMatrixWorld();
+    group.add(handle);
 
-    // Bristle tufts
-    const bristleMat = new THREE.MeshStandardMaterial({ color: 0x90caf9, roughness: 0.6 });
-    for (let i = 0; i < 5; i++) {
-      const bristle = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.06, 6, 8), bristleMat);
-      bristle.position.set(-0.06 + i * 0.03, 0.18, 0.05);
-      group.add(bristle);
+    const gripLen = 0.45 * handleLen;
+    const grip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.265 * W, 0.265 * W, gripLen, 12),
+      gripMat,
+    );
+    grip.rotation.x = neckBend;
+    grip.position.copy(neckBottom).add(bendDir.clone().multiplyScalar(0.775 * handleLen));
+    grip.scale.set(1, 1, 0.82);
+    grip.updateMatrixWorld();
+    group.add(grip);
+
+    // ---- Foam bubbles at the bristle contact point ----
+    for (let i = 0; i < 4; i++) {
+      const bubble = new THREE.Mesh(
+        new THREE.SphereGeometry(0.04 * W, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, depthWrite: false, roughness: 0.1 }),
+      );
+      bubble.visible = false;
+      this.scene.add(bubble);
+      this.foamBubbles.push(bubble);
     }
 
     group.visible = false;
@@ -612,6 +717,18 @@ export class MouthView implements MouthViewPort {
       }
       this.scene.add(gltf.scene);
       this.applyVisuals();
+
+      // Lock the toothbrush scale to the scene's actual single-tooth width W
+      // (front central incisor, x-axis) so head, bristles, neck and handle stay
+      // mathematically proportional to the teeth.
+      const incisor = this.meshes['ur_ci_outer'];
+      if (incisor) {
+        const box = new THREE.Box3().setFromObject(incisor);
+        this.toothbrushW = box.getSize(new THREE.Vector3()).x || this.toothbrushW;
+      }
+      if (this.toothbrush) this.toothbrush.scale.setScalar(this.toothbrushW);
+      this.foamBubbles.forEach((b) => b.scale.setScalar(this.toothbrushW));
+
       this.modelLoaded = true;
       if (this.latestData && this.latestProtocol) {
         this.refreshBrushRegion(this.latestData, this.latestProtocol);
@@ -684,15 +801,21 @@ export class MouthView implements MouthViewPort {
   private animateToothbrush(dt: number): void {
     if (!this.toothbrush || this.reducedMotion) {
       if (this.toothbrush) this.toothbrush.visible = false;
+      this.foamBubbles.forEach((b) => (b.visible = false));
       return;
     }
     if (!this.brushPath || !this.brushBounds) {
       this.toothbrush.visible = false;
+      this.foamBubbles.forEach((b) => (b.visible = false));
       return;
     }
 
+    const W = this.toothbrushW;
     const target = this.brushPath.at(this.brushTime);
     const targetZ = this.frontZForBounds(this.brushBounds);
+    // Enamel surface facing the camera: frontZForBounds already adds the 0.45
+    // unit camera-offset in front of the tooth face, so subtract it back.
+    const surfaceZ = targetZ - 0.45;
 
     if (!this.brushDisplayInitialized) {
       this.brushDisplayPos.set(target.x, target.y, targetZ);
@@ -707,21 +830,74 @@ export class MouthView implements MouthViewPort {
       this.brushDisplayPos.z += (targetZ - this.brushDisplayPos.z) * alpha;
     }
 
+    // Position the brush so the bristle tips lightly touch the enamel surface
+    // at the orbital contact point. Bristles are modelled along +Y, so the
+    // bristle axis must point along the direction into the tooth.
     this.brushBounds.getCenter(this.brushCenter);
-    this.brushTarget.set(this.brushDisplayPos.x, this.brushDisplayPos.y, this.brushCenter.z);
-    this.brushDirection.subVectors(this.brushTarget, this.brushDisplayPos);
+    this.brushTarget.set(target.x, target.y, this.brushCenter.z);
+    const tipReach = 0.16 * W + 0.65 * W; // plate half-thickness + bristle protrusion
+
+    // Direction guess: from the contact point straight into the enamel.
+    this.brushDirection.subVectors(
+      this.brushTarget,
+      new THREE.Vector3(target.x, target.y, surfaceZ - tipReach),
+    );
+    if (this.brushDirection.lengthSq() < 1e-8) this.brushDirection.set(0, -1, 0);
+    this.brushDirection.normalize();
+
+    // Brush position: contact point minus reach along the bristle axis, so the
+    // tips sit exactly on the surface — never hovering in the gap, never
+    // clipping deep inside the teeth.
+    this.toothbrush.position
+      .set(target.x, target.y, surfaceZ)
+      .addScaledVector(this.brushDirection, -tipReach);
+
+    // Refine the axis from the actual brush position toward the zone centre.
+    this.brushDirection.subVectors(this.brushTarget, this.toothbrush.position);
     if (this.brushDirection.lengthSq() < 1e-8) this.brushDirection.set(0, -1, 0);
     this.brushDirection.normalize();
 
     this.toothbrush.visible = true;
-    this.toothbrush.position.copy(this.brushDisplayPos);
 
     // The procedural toothbrush is modelled with bristles along +Y.
     this.brushQuaternion.setFromUnitVectors(this.brushUpAxis, this.brushDirection);
-    const loopAngle = (this.brushTime / 1.6) * Math.PI * 2;
-    this.brushSpin.setFromAxisAngle(this.brushDirection, Math.sin(loopAngle) * 0.9);
+    // Subtle wrist rock only (±5 deg) — the circular read comes from the
+    // orbital path, not from spinning the brush like a drill.
+    const loopAngle = (this.brushTime / 0.70) * Math.PI * 2; // ~1.43 circles/sec
+    this.brushSpin.setFromAxisAngle(this.brushDirection, Math.sin(loopAngle) * 0.09);
     this.brushQuaternion.premultiply(this.brushSpin);
     this.toothbrush.quaternion.copy(this.brushQuaternion);
+
+    this.updateFoamBubbles(target.x, target.y, surfaceZ, this.brushDirection);
+  }
+
+  /** Tiny animated translucent foam bubbles around the bristle contact point. */
+  private updateFoamBubbles(contactX: number, contactY: number, contactZ: number, dir?: THREE.Vector3): void {
+    const W = this.toothbrushW;
+    const normal = dir ?? new THREE.Vector3(0, 0, -1);
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(normal, worldUp);
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    right.normalize();
+    const tangent = new THREE.Vector3().crossVectors(right, normal).normalize();
+
+    const contact = new THREE.Vector3(contactX, contactY, contactZ);
+    for (let i = 0; i < this.foamBubbles.length; i++) {
+      const bubble = this.foamBubbles[i];
+      const angle = this.brushTime * 2.5 + i * (Math.PI / 2);
+      const radius = 0.10 * W + 0.02 * W * Math.sin(this.brushTime + i);
+      const offset = right
+        .clone()
+        .multiplyScalar(Math.cos(angle) * radius)
+        .add(tangent.clone().multiplyScalar(Math.sin(angle) * radius))
+        .add(worldUp.clone().multiplyScalar(0.05 * W * Math.sin(this.brushTime * 3 + i)));
+
+      bubble.position.copy(contact).add(offset);
+      const pulse = 0.5 + 0.5 * Math.sin(this.brushTime * 4 + i);
+      bubble.scale.setScalar(0.5 + 0.6 * pulse);
+      bubble.material.opacity = 0.25 + 0.35 * pulse;
+      bubble.visible = true;
+    }
   }
 
   /** Apply manual pan/zoom/rotation on top of a base camera position. */

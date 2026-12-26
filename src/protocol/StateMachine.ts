@@ -206,6 +206,58 @@ export class SessionStateMachine {
     }
   }
 
+  /**
+   * Testing-mode skip: ends the current phase immediately and starts the next
+   * brushing zone at `now` with its full duration. Fires the same canonical
+   * events as a normal section advance (ZoneEnded -> TransitionStarted ->
+   * ZoneStarted), so voice cues, highlights, brush target and camera
+   * transitions behave exactly as usual. Reaches COMPLETED when skipped on the
+   * final brushing section. `lastAcceptedTimestamp` is set to `now` so the
+   * countdown resets to the next section's full duration instead of jumping
+   * ahead of the wall clock.
+   */
+  skipSection(now: number = this.clock.now()): CommandResult {
+    if (now < this.lastAcceptedTimestamp) return { ok: false, code: 'CLOCK_REGRESSION' };
+    if (!this.protocol) return { ok: false, code: 'ILLEGAL_TRANSITION' };
+    if (
+      this.state === 'IDLE' ||
+      this.state === 'PAUSED' ||
+      this.state === 'COMPLETED' ||
+      this.state === 'CANCELLED'
+    ) {
+      return { ok: false, code: 'ILLEGAL_TRANSITION' };
+    }
+
+    const slots = this.protocol.slots;
+
+    if (this.state === 'COUNTDOWN') {
+      this.currentZoneIndex = 0;
+      this.startBrushingZone(now);
+    } else if (this.state === 'BRUSHING') {
+      const zoneId = slots[this.currentZoneIndex].id;
+      this.events.push({ type: 'ZoneEnded', zoneId });
+
+      if (this.currentZoneIndex === slots.length - 1) {
+        this.state = 'COMPLETED';
+        this.events.push({ type: 'Completed' });
+      } else {
+        this.events.push({
+          type: 'TransitionStarted',
+          fromZoneId: zoneId,
+          toZoneId: slots[this.currentZoneIndex + 1].id,
+        });
+        this.currentZoneIndex++;
+        this.startBrushingZone(now);
+      }
+    } else if (this.state === 'ZONE_TRANSITION') {
+      this.currentZoneIndex++;
+      this.startBrushingZone(now);
+    }
+
+    this.lastAcceptedTimestamp = now;
+    return { ok: true };
+  }
+
   getEvents(): Event[] {
     const evs = this.events;
     this.events = [];

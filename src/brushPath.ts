@@ -25,6 +25,10 @@ export interface BrushPathOptions {
   loopPeriodSeconds?: number;
   /** Radians offset for the large sweep. Defaults to Math.PI / 2. */
   phaseOffset?: number;
+  /** When set, forces the circular loop radius (in world units), clamped so the
+   *  loop never leaves the highlighted region. Used to lock the scrub circle to
+   *  a multiple of the single-tooth width. */
+  fixedLoopRadius?: number;
 }
 
 export interface BrushPath {
@@ -66,7 +70,14 @@ export function createBrushPath(
 
   // Keep the small loop fully inside the highlighted region. For very small
   // regions (single tooth) the loop shrinks instead of spilling out.
-  const loopRadius = Math.max(0.01, Math.min(halfX, halfY) * 0.26);
+  let loopRadius: number;
+  if (options.fixedLoopRadius !== undefined && options.fixedLoopRadius > 0) {
+    // Caller-locked radius (e.g. a multiple of the single-tooth width), clamped
+    // so the visible scrub circle stays inside the active region.
+    loopRadius = Math.min(options.fixedLoopRadius, Math.max(0.01, Math.min(halfX, halfY)));
+  } else {
+    loopRadius = Math.max(0.01, Math.min(halfX, halfY) * 0.26);
+  }
   const amplitudeX = Math.max(EPSILON, halfX - loopRadius);
   const amplitudeY = Math.max(EPSILON, halfY - loopRadius);
 

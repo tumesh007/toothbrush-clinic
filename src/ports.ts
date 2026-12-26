@@ -31,6 +31,9 @@ export interface Settings {
   reducedAnimation: boolean;
   /** Seconds to wait before the first brushing zone starts (apply toothpaste). 0 = start immediately. */
   getReadyDelaySeconds: number;
+
+  /** Testing mode: turns the "Next Section" card into a skip button. */
+  testingMode: boolean;
 }
 
 export interface SettingsStore {
@@ -70,6 +73,7 @@ export class InMemorySettingsStore implements SettingsStore {
     cameraMode: 'auto',
     reducedAnimation: false,
     getReadyDelaySeconds: 30,
+    testingMode: false,
   };
   async load() { return { ...this.settings }; }
   async save(settings: Settings) { this.settings = { ...settings }; }
