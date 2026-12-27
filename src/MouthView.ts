@@ -110,7 +110,7 @@ const DEFAULT_TARGET: CameraTarget = {
  *   Arch depth         z  0 → -5.5
  *   Right side         x  > 0  (anatomical LEFT = screen RIGHT for patient facing viewer)
  */
-export const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
+const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
   // ---- 12-zone outer (front view, tilted slightly toward buccal) ----
   upper_right_outer:   { pos: new THREE.Vector3( 3.2,  1.8, 11.0), lookAt: new THREE.Vector3( 2.5,  1.4, -1.5) },
   upper_front_outer:   { pos: new THREE.Vector3( 0.0,  2.5, 12.5), lookAt: new THREE.Vector3( 0.0,  1.4,  0.0) },
@@ -119,14 +119,13 @@ export const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
   lower_front_outer:   { pos: new THREE.Vector3( 0.0, -2.5, 12.5), lookAt: new THREE.Vector3( 0.0, -1.4,  0.0) },
   lower_left_outer:    { pos: new THREE.Vector3(-3.2, -1.8, 11.0), lookAt: new THREE.Vector3(-2.5, -1.4, -1.5) },
 
-  // ---- 12-zone inner (camera in front of the arch, open-mouth diagonal — preserves Bathroom-Mirror screen side) ----
-  // Bathroom-Mirror convention: left teeth stay screen-left. Inner cameras view lingual surface from front-open side (z > 0), NOT from behind throat.
-  upper_right_inner:   { pos: new THREE.Vector3(-3.0,  2.2,  9.5), lookAt: new THREE.Vector3( 2.5,  1.4, -1.5) },
+  // ---- 12-zone inner (camera behind the arch — shifted to z < 0) ----
+  upper_right_inner:   { pos: new THREE.Vector3( 3.0,  2.2, -9.5), lookAt: new THREE.Vector3( 2.5,  1.4, -1.5) },
   upper_front_inner:   { pos: new THREE.Vector3( 0.0,  2.8,-11.0), lookAt: new THREE.Vector3( 0.0,  1.4,  0.0) },
-  upper_left_inner:    { pos: new THREE.Vector3( 3.0,  2.2,  9.5), lookAt: new THREE.Vector3(-2.5,  1.4, -1.5) },
-  lower_right_inner:   { pos: new THREE.Vector3(-3.0, -2.2,  9.5), lookAt: new THREE.Vector3( 2.5, -1.4, -1.5) },
+  upper_left_inner:    { pos: new THREE.Vector3(-3.0,  2.2, -9.5), lookAt: new THREE.Vector3(-2.5,  1.4, -1.5) },
+  lower_right_inner:   { pos: new THREE.Vector3( 3.0, -2.2, -9.5), lookAt: new THREE.Vector3( 2.5, -1.4, -1.5) },
   lower_front_inner:   { pos: new THREE.Vector3( 0.0, -2.8,-11.0), lookAt: new THREE.Vector3( 0.0, -1.4,  0.0) },
-  lower_left_inner:    { pos: new THREE.Vector3( 3.0, -2.2,  9.5), lookAt: new THREE.Vector3(-2.5, -1.4, -1.5) },
+  lower_left_inner:    { pos: new THREE.Vector3(-3.0, -2.2, -9.5), lookAt: new THREE.Vector3(-2.5, -1.4, -1.5) },
 
   // ---- chewing / occlusal (angled view to see biting tables clearly) ----
   upper_right_chewing: { pos: new THREE.Vector3( 2.2, -2.8, 8.5), lookAt: new THREE.Vector3( 2.5,  0.8, -2.2) },
@@ -140,11 +139,11 @@ export const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
   q_lower_right_outer: { pos: new THREE.Vector3( 2.8, -1.6, 11.0), lookAt: new THREE.Vector3( 2.2, -1.2, -1.0) },
   q_lower_left_outer:  { pos: new THREE.Vector3(-2.8, -1.6, 11.0), lookAt: new THREE.Vector3(-2.2, -1.2, -1.0) },
 
-  // ---- 8-zone inner (front-open diagonal, preserves Bathroom-Mirror screen side) ----
-  q_upper_right_inner: { pos: new THREE.Vector3(-2.8,  2.0,  9.0), lookAt: new THREE.Vector3( 2.2,  1.2, -1.0) },
-  q_upper_left_inner:  { pos: new THREE.Vector3( 2.8,  2.0,  9.0), lookAt: new THREE.Vector3(-2.2,  1.2, -1.0) },
-  q_lower_right_inner: { pos: new THREE.Vector3(-2.8, -2.0,  9.0), lookAt: new THREE.Vector3( 2.2, -1.2, -1.0) },
-  q_lower_left_inner:  { pos: new THREE.Vector3( 2.8, -2.0,  9.0), lookAt: new THREE.Vector3(-2.2, -1.2, -1.0) },
+  // ---- 8-zone inner ----
+  q_upper_right_inner: { pos: new THREE.Vector3( 2.8,  2.0, -9.0), lookAt: new THREE.Vector3( 2.2,  1.2, -1.0) },
+  q_upper_left_inner:  { pos: new THREE.Vector3(-2.8,  2.0, -9.0), lookAt: new THREE.Vector3(-2.2,  1.2, -1.0) },
+  q_lower_right_inner: { pos: new THREE.Vector3( 2.8, -2.0, -9.0), lookAt: new THREE.Vector3( 2.2, -1.2, -1.0) },
+  q_lower_left_inner:  { pos: new THREE.Vector3(-2.8, -2.0, -9.0), lookAt: new THREE.Vector3(-2.2, -1.2, -1.0) },
 };
 
 // ---------------------------------------------------------------------------
