@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { Vector3 } from 'three';
 import { ZONES_12, ZONES_8 } from '../protocol/zones';
-import { updateJawVisibilityForZone, ZONE_CAMERA_TARGETS } from '../MouthView';
+import {
+  applyJawVisibilityForState,
+  resetJawVisibilityForCamera,
+  updateJawVisibilityForZone,
+  ZONE_CAMERA_TARGETS,
+  type JawVisibilityResetState,
+} from '../MouthView';
 import { readLingualTriangles } from './glb-lingual-facets';
 
 function toothSet(zones: { id: string; toothIds: string[] }[], id: string) {
@@ -28,6 +34,65 @@ function evaluateVisibility(zoneId: string, cameraPos: Vector3) {
 }
 
 describe('inner zone mapping + camera mirror', () => {
+  it('keeps the reset overview visible through same-context updates and late model loading', () => {
+    const meshes = Object.fromEntries([
+      'ur_m1_inner', 'gum_upper', 'lr_m1_inner', 'gum_lower',
+    ].map((name) => [name, { name, visible: true }]));
+    const resetState: JawVisibilityResetState = {
+      resetOverride: false,
+      zoneId: '',
+      sessionState: '',
+    };
+    const protocol = { slots: [{ id: 'lower_right_inner' }, { id: 'upper_left_inner' }] };
+    const brushing = { state: 'BRUSHING', currentZoneIndex: 0 };
+
+    applyJawVisibilityForState(meshes, brushing, protocol, resetState);
+    expect(meshes.ur_m1_inner.visible).toBe(false);
+    expect(meshes.gum_upper.visible).toBe(false);
+
+    resetJawVisibilityForCamera(meshes, brushing, protocol, resetState);
+    applyJawVisibilityForState(meshes, brushing, protocol, resetState);
+    expect(resetState.resetOverride).toBe(true);
+    expect(meshes.ur_m1_inner.visible).toBe(true);
+    expect(meshes.gum_upper.visible).toBe(true);
+    expect(meshes.lr_m1_inner.visible).toBe(true);
+    expect(meshes.gum_lower.visible).toBe(true);
+
+    applyJawVisibilityForState(meshes, brushing, protocol, resetState);
+    expect(resetState.resetOverride).toBe(true);
+    expect(meshes.gum_upper.visible).toBe(true);
+    expect(meshes.gum_lower.visible).toBe(true);
+
+    applyJawVisibilityForState(
+      meshes, { state: 'ZONE_TRANSITION', currentZoneIndex: 0 }, protocol, resetState,
+    );
+    expect(resetState.resetOverride).toBe(false);
+    expect(meshes.lr_m1_inner.visible).toBe(false);
+    expect(meshes.gum_lower.visible).toBe(false);
+    expect(meshes.ur_m1_inner.visible).toBe(true);
+    expect(meshes.gum_upper.visible).toBe(true);
+  });
+
+  it('keeps late-loaded jaw meshes consistent with a pending reset overview', () => {
+    const resetState: JawVisibilityResetState = {
+      resetOverride: false,
+      zoneId: '',
+      sessionState: '',
+    };
+    const protocol = { slots: [{ id: 'lower_right_inner' }] };
+    const brushing = { state: 'BRUSHING', currentZoneIndex: 0 };
+    const beforeLoad = { ur_m1_inner: { name: 'ur_m1_inner', visible: true } };
+
+    resetJawVisibilityForCamera(beforeLoad, brushing, protocol, resetState);
+    const loadedMeshes = Object.fromEntries([
+      'ur_m1_inner', 'gum_upper', 'lr_m1_inner', 'gum_lower',
+    ].map((name) => [name, { name, visible: true }]));
+    applyJawVisibilityForState(loadedMeshes, brushing, protocol, resetState);
+
+    expect(resetState.resetOverride).toBe(true);
+    expect(Object.values(loadedMeshes).every((mesh) => mesh.visible)).toBe(true);
+  });
+
   it('hides only the inactive jaw for side-inner zones and restores both jaws elsewhere', () => {
     const meshes = Object.fromEntries([
       'ur_m1_inner', 'ul_ci_outer', 'gum_upper', 'lr_m1_inner', 'll_ci_outer',

@@ -108,6 +108,56 @@ export function updateJawVisibilityForZone(
   }
 }
 
+export interface JawVisibilityResetState {
+  resetOverride: boolean;
+  zoneId: string;
+  sessionState: string;
+}
+
+function getJawVisibilityContext(data: any, protocol: any): { zoneId: string; sessionState: string } {
+  const sessionState = data?.state ?? '';
+  const zoneIndex = sessionState === 'ZONE_TRANSITION'
+    ? data?.currentZoneIndex + 1
+    : data?.currentZoneIndex;
+  return {
+    zoneId: protocol?.slots?.[zoneIndex]?.id ?? '',
+    sessionState,
+  };
+}
+
+export function applyJawVisibilityForState(
+  meshes: Record<string, { name: string; visible: boolean }>,
+  data: any,
+  protocol: any,
+  resetState: JawVisibilityResetState,
+): void {
+  const context = getJawVisibilityContext(data, protocol);
+  if (context.zoneId !== resetState.zoneId || context.sessionState !== resetState.sessionState) {
+    resetState.resetOverride = false;
+  }
+  resetState.zoneId = context.zoneId;
+  resetState.sessionState = context.sessionState;
+
+  const zoneId = resetState.resetOverride ? '' :
+    context.sessionState === 'BRUSHING' || context.sessionState === 'ZONE_TRANSITION'
+      ? context.zoneId
+      : '';
+  updateJawVisibilityForZone(meshes, zoneId);
+}
+
+export function resetJawVisibilityForCamera(
+  meshes: Record<string, { name: string; visible: boolean }>,
+  data: any,
+  protocol: any,
+  resetState: JawVisibilityResetState,
+): void {
+  const context = getJawVisibilityContext(data, protocol);
+  resetState.resetOverride = true;
+  resetState.zoneId = context.zoneId;
+  resetState.sessionState = context.sessionState;
+  updateJawVisibilityForZone(meshes, '');
+}
+
 /** Default (home) camera: centred, full arch visible with comfortable margins. */
 const DEFAULT_TARGET: CameraTarget = {
   pos:    new THREE.Vector3(0, 0.10, 19.5),
@@ -202,6 +252,11 @@ export class MouthView implements MouthViewPort {
   // Current session phase, used to drive the animated toothbrush
   private currentState  = 'IDLE';
   private currentZoneIndex = -1;
+  private jawVisibilityResetState: JawVisibilityResetState = {
+    resetOverride: false,
+    zoneId: '',
+    sessionState: '',
+  };
 
   // Animated toothbrush (procedural; can be swapped for a real GLB later)
   private toothbrush: THREE.Group | null = null;
@@ -299,7 +354,7 @@ export class MouthView implements MouthViewPort {
 
   updateState(data: any, protocol: any): void {
     if (!protocol?.slots) {
-      updateJawVisibilityForZone(this.meshes, '');
+      applyJawVisibilityForState(this.meshes, data, protocol, this.jawVisibilityResetState);
       return;
     }
 
@@ -307,7 +362,7 @@ export class MouthView implements MouthViewPort {
     this.latestProtocol = protocol;
     this.currentState = data.state;
     this.currentZoneIndex = data.currentZoneIndex ?? -1;
-    this.applyJawVisibilityForState(data, protocol);
+    applyJawVisibilityForState(this.meshes, data, protocol, this.jawVisibilityResetState);
 
     this.completedMeshNames.clear();
     this.activeMeshNames.clear();
@@ -337,16 +392,6 @@ export class MouthView implements MouthViewPort {
 
     this.applyVisualsIfChanged();
     this.refreshBrushRegion(data, protocol);
-  }
-
-  private applyJawVisibilityForState(data: any, protocol: any): void {
-    let zoneId = '';
-    if (data?.state === 'BRUSHING') {
-      zoneId = protocol?.slots?.[data.currentZoneIndex]?.id ?? '';
-    } else if (data?.state === 'ZONE_TRANSITION') {
-      zoneId = protocol?.slots?.[data.currentZoneIndex + 1]?.id ?? '';
-    }
-    updateJawVisibilityForZone(this.meshes, zoneId);
   }
 
   private applyVisualsIfChanged(): void {
@@ -480,7 +525,9 @@ export class MouthView implements MouthViewPort {
   }
 
   resetCamera(): void {
-    updateJawVisibilityForZone(this.meshes, '');
+    resetJawVisibilityForCamera(
+      this.meshes, this.latestData, this.latestProtocol, this.jawVisibilityResetState,
+    );
     this.manualPanX = 0;
     this.manualPanY = 0;
     this.manualZoom = 1.0;
@@ -746,7 +793,9 @@ export class MouthView implements MouthViewPort {
       } catch (err) {
         console.error('[MouthView] Manifest validation failed:', err);
       }
-      this.applyJawVisibilityForState(this.latestData, this.latestProtocol);
+      applyJawVisibilityForState(
+        this.meshes, this.latestData, this.latestProtocol, this.jawVisibilityResetState,
+      );
       this.scene.add(gltf.scene);
       this.applyVisuals();
 
