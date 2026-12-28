@@ -96,12 +96,14 @@ async function init() {
       'lower_right_outer':   'Lower right — outside',
       'lower_front_outer':   'Lower front — outside',
       'lower_left_outer':    'Lower left — outside',
-      'upper_right_inner':   'Upper right — inside',
+      // NOTE: Inside labels intentionally swapped to match mirrored inside animation. Do not revert without fixing animation.
+      // Zone IDs and step order are unchanged; only the user-facing inside labels are swapped.
+      'upper_right_inner':   'Upper left — inside',
       'upper_front_inner':   'Upper front — inside',
-      'upper_left_inner':    'Upper left — inside',
-      'lower_right_inner':   'Lower right — inside',
+      'upper_left_inner':    'Upper right — inside',
+      'lower_right_inner':   'Lower left — inside',
       'lower_front_inner':   'Lower front — inside',
-      'lower_left_inner':    'Lower left — inside',
+      'lower_left_inner':    'Lower right — inside',
       'upper_right_chewing': 'Upper right — chewing surface',
       'upper_left_chewing':  'Upper left — chewing surface',
       'lower_right_chewing': 'Lower right — chewing surface',
@@ -110,10 +112,12 @@ async function init() {
       'q_upper_left_outer':  'Upper left — outside',
       'q_lower_right_outer': 'Lower right — outside',
       'q_lower_left_outer':  'Lower left — outside',
-      'q_upper_right_inner': 'Upper right — inside',
-      'q_upper_left_inner':  'Upper left — inside',
-      'q_lower_right_inner': 'Lower right — inside',
-      'q_lower_left_inner':  'Lower left — inside',
+      // NOTE: Inside labels intentionally swapped to match mirrored inside animation. Do not revert without fixing animation.
+      // Zone IDs are unchanged: these labels describe the side shown by the inner animation.
+      'q_upper_right_inner': 'Upper left — inside',
+      'q_upper_left_inner':  'Upper right — inside',
+      'q_lower_right_inner': 'Lower left — inside',
+      'q_lower_left_inner':  'Lower right — inside',
     };
     return labels[zoneId] ?? zoneId.replace(/_/g, ' ');
   }

@@ -1,6 +1,8 @@
 name: Build Android APK
 
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +40,87 @@ jobs:
         run: |
           rm -rf android && npx cap add android && npx cap sync android
 
+      - name: Restore CI signing keystore
+        id: keystore-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: android/app/ci.keystore
+          key: toothbrush-clinic-signing-keystore-v1
+
+      - name: Create CI signing keystore if missing
+        run: |
+          # One pinned keystore signs both debug and release so CI builds can
+          # update over each other. Replace with a real release keystore for production.
+          if [ ! -f android/app/ci.keystore ] || \
+             ! keytool -list -keystore android/app/ci.keystore -storepass android >/dev/null 2>&1; then
+            rm -f android/app/ci.keystore
+            keytool -genkeypair \
+              -keystore android/app/ci.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Toothbrush Clinic, O=CI, C=US"
+          fi
+
+      - name: Save CI signing keystore
+        if: steps.keystore-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: android/app/ci.keystore
+          key: toothbrush-clinic-signing-keystore-v1
+
+      - name: Configure APK signing
+        run: |
+          # The Capacitor template ships without signing configs. Add a pinned
+          # CI keystore to both build types so the generated debug and release
+          # APKs are signed and can update over each other.
+          node <<'NODE'
+          const fs = require('fs');
+          const p = 'android/app/build.gradle';
+          let s = fs.readFileSync(p, 'utf8');
+
+          if (/signingConfigs\s*\{/.test(s) && !/storeFile\s+file\("ci\.keystore"\)/.test(s)) {
+            throw new Error('build.gradle already defines signingConfigs without ci.keystore; refusing to patch');
+          }
+
+          if (!/signingConfigs\s*\{/.test(s)) {
+            s = s.replace(
+              /(\n    buildTypes\s*\{)/,
+              `\n    signingConfigs {\n        debug {\n            storeFile file("ci.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n        release {\n            storeFile file("ci.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n$1`
+            );
+          }
+
+          const buildTypesMarker = '    buildTypes {';
+          const buildTypesIdx = s.indexOf(buildTypesMarker);
+          if (buildTypesIdx < 0) throw new Error('buildTypes block not found');
+
+          function ensureBuildType(blockName, configName) {
+            const head = s.slice(0, buildTypesIdx);
+            let tail = s.slice(buildTypesIdx);
+            const blockRe = new RegExp('^        ' + blockName + ' \\{$', 'm');
+            const match = blockRe.exec(tail);
+            if (match) {
+              if (new RegExp('signingConfig\\s+signingConfigs\\.' + configName).test(tail)) return;
+              const at = match.index + match[0].length;
+              tail = tail.slice(0, at) + `\n            signingConfig signingConfigs.${configName}` + tail.slice(at);
+            } else {
+              const insertRe = /^        (?:debug|release) \{$/m;
+              const insertMatch = insertRe.exec(tail);
+              if (!insertMatch) throw new Error(blockName + ' build type block not found');
+              const insertion = `        ${blockName} {\n            signingConfig signingConfigs.${configName}\n        }\n`;
+              tail = tail.slice(0, insertMatch.index) + insertion + tail.slice(insertMatch.index);
+            }
+            s = head + tail;
+          }
+
+          ensureBuildType('debug', 'debug');
+          ensureBuildType('release', 'release');
+          fs.writeFileSync(p, s);
+          NODE
+
       - name: Ensure hardwareAccelerated on Application
         run: |
           node <<'NODE'
@@ -60,25 +143,73 @@ jobs:
         run: chmod +x android/gradlew
 
       - name: Assemble debug APK
-        run: cd android && ./gradlew assembleDebug
+        run: cd android && ./gradlew assembleDebug --no-daemon
 
-      - name: Rename APK
+      - name: Assemble release APK
+        run: cd android && ./gradlew assembleRelease --no-daemon
+
+      - name: Rename APKs
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk \
-            toothbrush-clinic-debug-v${{ github.run_number }}.apk
+          DEBUG=android/app/build/outputs/apk/debug/app-debug.apk
+          if [ ! -f "$DEBUG" ]; then DEBUG=android/app/build/outputs/apk/debug/app-debug-unsigned.apk; fi
+          cp "$DEBUG" toothbrush-clinic-debug.apk
 
-      - name: Upload APK as workflow artifact
+          RELEASE=android/app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$RELEASE" ]; then RELEASE=android/app/build/outputs/apk/release/app-release-unsigned.apk; fi
+          cp "$RELEASE" toothbrush-clinic-release.apk
+
+      - name: Sign APKs if needed and verify launcher
+        run: |
+          set -e
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          fi
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "apksigner not found" >&2
+            exit 1
+          fi
+          AAPTT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
+          if [ ! -x "$AAPTT2" ]; then
+            AAPTT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
+          fi
+
+          for APK in \
+            toothbrush-clinic-debug.apk \
+            toothbrush-clinic-release.apk; do
+            if ! "$APKSIGNER" verify "$APK" >/dev/null 2>&1; then
+              echo "$APK is unsigned; signing with CI keystore"
+              "$APKSIGNER" sign \
+                --ks android/app/ci.keystore \
+                --ks-pass pass:android \
+                --key-pass pass:android \
+                --out "${APK}.tmp" "$APK"
+              mv "${APK}.tmp" "$APK"
+            fi
+            "$APKSIGNER" verify --verbose "$APK"
+
+            BADGING="$("$AAPTT2" dump badging "$APK")"
+            echo "$BADGING" | grep -q "launchable-activity: name='.*MainActivity'"
+            echo "$BADGING" | grep -q "application-icon"
+          done
+
+      - name: Upload APKs as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: toothbrush-clinic-debug-apk
-          path: toothbrush-clinic-debug-v${{ github.run_number }}.apk
+          name: toothbrush-clinic-apks
+          path: |
+            toothbrush-clinic-debug.apk
+            toothbrush-clinic-release.apk
 
-      - name: Upload APK to GitHub Release
+      - name: Upload APKs to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: apk-v${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          files: toothbrush-clinic-debug-v${{ github.run_number }}.apk
+          tag_name: apk-latest
+          name: Android APKs (latest)
+          prerelease: false
+          overwrite_files: true
+          files: |
+            toothbrush-clinic-debug.apk
+            toothbrush-clinic-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
