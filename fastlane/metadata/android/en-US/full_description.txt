@@ -1,0 +1,17 @@
+Toothbrush Clinic is a calm, child-friendly guided toothbrushing timer with an interactive 3D mouth model.
+
+It walks children step by step through brushing all 28 permanent teeth (72 addressable outer, inner, and chewing surfaces), highlighting one active zone at a time with an animated toothbrush sweep, countdown ring, and on-device spoken instructions.
+
+Features:
+- Interactive 3D mouth model (28 permanent teeth: outer, inner, and posterior chewing surfaces)
+- 12-zone and 8-zone brushing modes with chewing surfaces enabled by default
+- Duration presets from 2 to 6 minutes (total active brushing time distributed evenly across zones)
+- Customizable get-ready delay (0 to 60 seconds) and rinse breaks
+- Animated circular toothbrush sweep, countdown ring, and celebratory confetti ending
+- On-device voice instructions (Android Text-to-Speech), sound chimes, and vibration feedback
+- Smooth auto-camera zone framing plus clamped manual pinch-zoom, rotate, and pan with Reset View
+- Reduced camera motion option and simple maths parent gate protecting settings
+- Screen wake lock and automatic pause when sent to the background
+- Local settings storage only: no accounts, no ads, no analytics, no tracking, no cloud services
+
+Note: Android's WebView requires the INTERNET permission internally to serve bundled assets from https://localhost. Toothbrush Clinic makes zero external network requests during use and enforces cleartext traffic disabled via network security configuration.

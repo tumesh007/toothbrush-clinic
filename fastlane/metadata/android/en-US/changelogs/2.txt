@@ -1,0 +1,6 @@
+v2.1.0 (versionCode 2):
+- Committed Android project configured for F-Droid and IzzyOnDroid (Play dependency info and VCS metadata disabled, offline-only network security config, 4 GB Gradle heap cap)
+- Custom Toothbrush Clinic launcher icon and store screenshots
+- Native Android Text-to-Speech support and celebratory confetti completion screen
+- Compact countdown ring, floating brushing position chip, and animated circular toothbrush sweep
+- Customizable rinse breaks and 5-second get-ready option

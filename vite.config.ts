@@ -9,6 +9,7 @@ export default defineConfig({
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     exclude: [
       'test-integration.spec.ts',
+      'test-responsive.spec.ts',
       'test-spike.spec.ts',
       '**/node_modules/**',
     ],

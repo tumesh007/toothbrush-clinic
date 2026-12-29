@@ -7,5 +7,7 @@ __pycache__/
 *.keystore
 *.jks
 *.idsig
-/android/
+.tmp/
+test-results/
+playwright-report/
 android/local.properties

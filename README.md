@@ -79,14 +79,14 @@ Visual screenshots are captured during E2E Playwright tests and stored in `scree
 
 ## Download
 
-The GitHub Actions workflow builds and signs Android debug and release APKs on every merge to `master` (or manual run) and publishes them to the [`apk-latest`](https://github.com/kakkartushar1/toothbrush-clinic/releases/tag/apk-latest) release. Download the latest build from there.
+The GitHub Actions workflow builds and verifies Android APKs on every push/PR to `master`, and publishes **signed, versioned GitHub Releases** on `v*` tags (e.g. `v2.1.0`) from the [`tumesh007/toothbrush-clinic` Releases](https://github.com/tumesh007/toothbrush-clinic/releases) page.
 
-| Build | Artifact in `apk-latest` |
-|-------|--------------------------|
-| Debug (signed) | `toothbrush-clinic-debug.apk` |
-| Release (signed) | `toothbrush-clinic-release.apk` |
+| Build | Artifact on `v2.1.0` Release |
+|-------|------------------------------|
+| Release (signed) | `toothbrush-clinic-v2.1.0.apk` (+ `.sha256`) |
+| Debug | `toothbrush-clinic-v2.1.0-debug.apk` |
 
-Both variants are signed with one pinned CI keystore, so a new build can update an already-installed app instead of failing with a signature mismatch. If a previously installed APK was signed with a different key (including an older unsigned build), uninstall it first; Android cannot update across signing keys. Install the APK directly on Android (enable **Install unknown apps** in Settings for your file manager or browser).
+Release APKs are signed with a private release keystore stored in GitHub Actions Secrets (never committed to git) with APK Signature Schemes v2 & v3, and with Google Play `dependenciesInfo` and `vcsInfo` stripped for F-Droid and IzzyOnDroid compliance. If a previously installed APK was signed with a different key, uninstall it first; Android cannot update across signing keys. Install the APK directly on Android (enable **Install unknown apps** in Settings for your file manager or browser).
 
 > Minimum Android version: **API 24 (Android 7.0)**
 
@@ -239,7 +239,7 @@ Script: [`scripts/create_mouth_v2.py`](./scripts/create_mouth_v2.py)
 
 Generated programmatically using trimesh (MIT). No third-party dental model assets. © Toothbrush Clinic project, MIT.
 
-**File:** `public/mouth.glb` — **79 KB**
+**File:** `public/mouth.glb` — **~291 KB** (298,144 bytes)
 
 ---
 
@@ -307,7 +307,7 @@ npm run dev        # http://localhost:5173
 ### Run unit tests
 
 ```bash
-npx vitest run     # 96 tests, 4 suites
+npx vitest run     # 166 tests, 9 suites
 ```
 
 ### Run E2E tests (requires running dev server)
@@ -323,7 +323,7 @@ npx playwright test
 python3 -m venv venv
 venv/bin/pip install trimesh numpy
 venv/bin/python scripts/create_mouth_v2.py
-# → public/mouth.glb  (79 KB, 74 nodes)
+# → public/mouth.glb  (~291 KB, 74 nodes)
 ```
 
 ---
@@ -362,44 +362,40 @@ sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 npm run build:mobile
 npx cap sync android
 cd android
-./gradlew assembleDebug
+./gradlew assembleDebug -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC"
 # Output: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-### Release build (signed)
+### Release build (signed via environment variables / GitHub Secrets)
+
+`android/app/build.gradle` reads release signing credentials from environment variables (`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) and builds cleanly **unsigned** when they are unset (for F-Droid source builds and PR checks).
 
 ```bash
-# 1. Generate a keystore (one-time)
+# 1. Generate a private release keystore outside the repository (one-time)
 keytool -genkeypair \
-  -keystore android/app/toothbrush-clinic-release.keystore \
-  -alias toothbrush-clinic -keyalg RSA -keysize 2048 -validity 10000 \
-  -storepass <YOUR_PASSWORD> -keypass <YOUR_PASSWORD> \
-  -dname "CN=Your Name, O=Your Org, C=IN"
+  -keystore ~/.config/toothbrush-clinic/toothbrush-clinic-release.jks \
+  -alias toothbrush-clinic -keyalg RSA -keysize 4096 -validity 10000
 
-# 2. Build release variant
-npm run build:mobile && npx cap sync android
-cd android && ./gradlew assembleRelease
-
-# 3. Sign with apksigner
-$ANDROID_HOME/build-tools/36.0.0/apksigner sign \
-  --ks android/app/toothbrush-clinic-release.keystore \
-  --ks-key-alias toothbrush-clinic \
-  --ks-pass pass:<YOUR_PASSWORD> \
-  --key-pass pass:<YOUR_PASSWORD> \
-  --out toothbrush-clinic-release-local.apk \
-  android/app/build/outputs/apk/release/app-release-unsigned.apk
+# 2. Build & sign locally (4 GB Gradle heap cap)
+export ANDROID_KEYSTORE_PATH="$HOME/.config/toothbrush-clinic/toothbrush-clinic-release.jks"
+export ANDROID_KEYSTORE_PASSWORD="<YOUR_PASSWORD>"
+export ANDROID_KEY_ALIAS="toothbrush-clinic"
+export ANDROID_KEY_PASSWORD="<YOUR_PASSWORD>"
+./scripts/prepare-android-fdroid.sh
+cd android && ./gradlew assembleRelease -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseG1GC"
 ```
 
-> The canonical signed artifacts come from CI, which uses a pinned CI keystore. A local build signed with a different keystore will not update an app installed from CI; install the `apk-latest` release instead.
+To enable signed CI releases on `v*` tags, add these four repository secrets in GitHub:
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 
-> ⚠️ Keep your keystore file safe. You need the same keystore to publish updates to the same install.
+> ⚠️ Back up your keystore and password safely offline. You need the exact same keystore to publish updates to the same Android install and on IzzyOnDroid.
 
 ### App identity
 
 | Property | Value |
 |---|---|
 | Application ID | `io.github.tumesh007.toothbrushclinic` |
-| Version name | `2.1` |
+| Version name | `2.1.0` |
 | Version code | `2` |
 | Min SDK | API 24 (Android 7.0) |
 | Target SDK | API 36 (Android 16) |
@@ -410,14 +406,7 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner sign \
 
 ### Unit tests (Vitest)
 
-```
-src/__tests__/manifest.test.ts          3 tests  — 72 surface mappings, 28 teeth, 16 posteriors
-src/__tests__/camera-interaction.test.ts  34 tests  — camera constants, zone coverage, limits, timing
-src/protocol/__tests__/protocol.test.ts   51 tests  — zones, allocation, validation, presets
-src/protocol/__tests__/StateMachine.test.ts  8 tests  — state machine transitions
-────────────────────────────────────────────────────────
-Total                                   96 tests  ✓ all pass
-```
+9 test files, **166 tests** covering the 72-surface manifest, camera framing & limits, inner-camera mirror verification, sweep clearance & brush path, protocol/rinse configuration, countdown ring, and state machine.
 
 Run:
 ```bash
@@ -454,10 +443,14 @@ toothbrush-clinic/
 │       └── StateMachine.ts        Session state machine
 ├── scripts/
 │   ├── create_mouth_v2.py         V2 model generator (anatomic teeth + gums)
-│   └── create_mouth.py            V1 model generator (reference)
+│   ├── create_mouth.py            V1 model generator (reference)
+│   ├── generate_icons.py          Procedural launcher & Fastlane icon generator
+│   └── prepare-android-fdroid.sh  F-Droid / IzzyOnDroid build & compliance check
 ├── public/
-│   └── mouth.glb                  Procedural 3D mouth model (79 KB)
-├── android/                       Capacitor Android project (generated by `npx cap add android`; not committed)
+│   └── mouth.glb                  Procedural 3D mouth model (~291 KB)
+├── fastlane/metadata/android/     Store metadata, icon, screenshots, and changelog
+├── android/                       Committed Capacitor Android project
+├── THIRD_PARTY_LICENSES.md        Complete code, asset, and dependency license inventory
 ├── screenshots/                   E2E test screenshots
 ├── index.html                     App entry point
 ├── vite.config.ts                 Vite + Vitest config
@@ -470,12 +463,14 @@ toothbrush-clinic/
 
 ## Changelog
 
-### V2.1 — current
+### V2.1.0 — current
 
+- F-Droid & IzzyOnDroid readiness: committed `android/` project (`versionCode 2`, `versionName "2.1.0"`), disabled Google Play `dependenciesInfo` and `vcsInfo`, offline-only `network_security_config.xml`, 4 GB Gradle heap cap, custom Toothbrush Clinic icon, Fastlane metadata & fresh screenshots, and `THIRD_PARTY_LICENSES.md`.
+- CI signs immutable versioned `v*` GitHub Releases from GitHub Secrets (removing the ephemeral cached debug keystore).
 - Brushing screen: removed the top dip/header space, added a compact floating position chip, and replaced the pause control with a compact animated countdown ring (green → yellow → red). Pausing freezes the ring and progress; resuming continues exactly; the ring resets per section.
 - Full-region circular brushing: 2:3 Lissajous sweep with a small loop riding the sweep. The brush clock is now measured in seconds, so the toothbrush tracks the path and covers the full highlighted region on mobile and desktop.
 - "Get ready before start (apply toothpaste)" adds a 5 second option alongside the existing 0/10/20/30/40/50/60 second choices.
-- Version 2.1 (Android versionCode 2).
+- Repository hygiene: removed `.tmp/` and `test-results/`, fixed `<title>`, guarded external Settings `Home` link on native Android, and corrected README links/counts.
 
 ### V2 — `feature/v2-3d-mouth-camera`
 

@@ -1,4 +1,5 @@
 import { MouthView } from './MouthView';
+import { Capacitor } from '@capacitor/core';
 import confetti from 'canvas-confetti';
 import { SessionStateMachine } from './protocol/StateMachine';
 import { BrushingController } from './BrushingController';
@@ -367,7 +368,7 @@ async function init() {
             <span><strong>Testing Mode</strong><br><small style="color:#666;">Turn the "Next Section" card into a button to skip sections quickly.</small></span>
           </label>
           <button id="btn-save" style="width:100%; padding:16px; font-size:20px; margin-top:24px; border-radius:10px; border:none; background:#28a745; color:white;">Save &amp; Exit</button>
-          <a href="https://tumesh007.github.io/" style="display:block; width:100%; box-sizing:border-box; padding:14px; margin:8px 0 24px; border:1px solid #ccc; border-radius:10px; color:#333; text-align:center; text-decoration:none;">Home</a>
+          ${Capacitor.isNativePlatform() ? '' : '<a href="https://tumesh007.github.io/" style="display:block; width:100%; box-sizing:border-box; padding:14px; margin:8px 0 24px; border:1px solid #ccc; border-radius:10px; color:#333; text-align:center; text-decoration:none;">Home</a>'}
         </div>
       </div>
     `);
