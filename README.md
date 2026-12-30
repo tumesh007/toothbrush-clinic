@@ -79,6 +79,10 @@ Visual screenshots are captured during E2E Playwright tests and stored in `scree
 
 ## Download
 
+[![Get it on Obtainium](https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.tumesh007.toothbrushclinic%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Ftumesh007%2Ftoothbrush-clinic%22%2C%22author%22%3A%22tumesh007%22%2C%22name%22%3A%22Toothbrush%20Clinic%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22filterReleaseTitlesByRegEx%5C%22%3A%5C%22v%5B0-9%5D%2B%5C%5C%5C%5C.%5B0-9%5D%2B%5C%5C%5C%5C.%5B0-9%5D%2B%5C%22%2C%5C%22filterReleaseNotesByRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22verifyLatestTag%5C%22%3Afalse%2C%5C%22dontSortReleasesList%5C%22%3Afalse%2C%5C%22useLatestAssetDateAsReleaseDate%5C%22%3Afalse%2C%5C%22trackOnly%5C%22%3Afalse%2C%5C%22versionExtractionRegEx%5C%22%3A%5C%22%5C%22%2C%5C%22matchGroupToUse%5C%22%3A%5C%22%5C%22%2C%5C%22versionDetection%5C%22%3Atrue%2C%5C%22releaseDateAsVersion%5C%22%3Afalse%2C%5C%22useVersionCodeAsOSVersion%5C%22%3Afalse%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Etoothbrush-clinic-v%5B0-9.%5D%2B%5C%5C%5C%5C.apk%24%5C%22%2C%5C%22invertAPKFilter%5C%22%3Afalse%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22shizukuPretendToBeGooglePlay%5C%22%3Afalse%2C%5C%22exemptFromBackgroundUpdates%5C%22%3Afalse%2C%5C%22skipUpdateNotifications%5C%22%3Afalse%7D%22%7D)
+
+Tap the badge above to add **Toothbrush Clinic** directly to [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates from GitHub Releases (pre-configured to track versioned releases and select the signed `toothbrush-clinic-v*.apk` release build, or import [`obtainium.json`](./obtainium.json) manually).
+
 The GitHub Actions workflow builds and verifies Android APKs on every push/PR to `master`, and publishes **signed, versioned GitHub Releases** on `v*` tags (e.g. `v2.1.0`) from the [`tumesh007/toothbrush-clinic` Releases](https://github.com/tumesh007/toothbrush-clinic/releases) page.
 
 | Build | Artifact on `v2.1.0` Release |
